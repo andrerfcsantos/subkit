@@ -373,12 +373,12 @@ func runVideoChecksWithChecker(ctx context.Context, out io.Writer, flags checkVi
 		reporter.Report(batch.Event{Input: input, Stage: pipeline.StageQueued, Message: "queued"})
 	}
 
-	reportOutcome := func(input string, message string, result media.VideoCheckResult, err error) {
+	reportOutcome := func(input string, result media.VideoCheckResult, err error) {
 		switch {
 		case err != nil:
 			reporter.Report(batch.Event{Input: input, Stage: pipeline.StageFailed, Message: err.Error(), Err: err})
 		case result.Valid():
-			reporter.Report(batch.Event{Input: input, Stage: pipeline.StageDone, Message: message, Detail: strings.ToLower(string(result.Status))})
+			reporter.Report(batch.Event{Input: input, Stage: pipeline.StageDone, Detail: strings.ToLower(string(result.Status))})
 		default:
 			detail := videoResultSummary(result)
 			reporter.Report(batch.Event{Input: input, Stage: pipeline.StageFailed, Message: detail, Err: fmt.Errorf("%s", detail)})
@@ -389,7 +389,7 @@ func runVideoChecksWithChecker(ctx context.Context, out io.Writer, flags checkVi
 		result, err := check(ctx, input, flags.Options, func(event media.VideoCheckEvent) {
 			reporter.Report(batch.Event{Input: input, Stage: pipeline.Stage(event.Stage), Message: event.Message})
 		})
-		reportOutcome(input, "done", result, err)
+		reportOutcome(input, result, err)
 		return videoOutcome{result: result, err: err}
 	})
 
@@ -416,7 +416,7 @@ func runVideoChecksWithChecker(ctx context.Context, out io.Writer, flags checkVi
 			if err != nil && retried.Path == "" {
 				retried = media.VideoCheckResult{Path: input, Status: media.VideoStatusInconclusive, Reason: err.Error()}
 			}
-			reportOutcome(input, "retry done", retried, err)
+			reportOutcome(input, retried, err)
 			results[i] = retried
 		}
 	}

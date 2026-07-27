@@ -260,10 +260,10 @@ func TestEnsureTranscriptReportsProviderWhileRequestIsInProgress(t *testing.T) {
 
 	first := <-events
 	second := <-events
-	if first.Stage != StageAudio || first.Message != "extracting with ffmpeg" {
+	if first.Stage != StageAudio || first.Message != "extracting audio file with ffmpeg" {
 		t.Fatalf("first event = %#v, want audio extraction", first)
 	}
-	if second.Stage != StageTranscribe || second.Message != "calling Deepgram" {
+	if second.Stage != StageTranscribe || second.Message != "calling Deepgram to get a transcription" {
 		t.Fatalf("second event = %#v, want active Deepgram request", second)
 	}
 

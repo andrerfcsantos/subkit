@@ -53,10 +53,10 @@ func TestProgressModelClassifiesDoneVsCached(t *testing.T) {
 	model := newProgressModel([]string{"a.mp4", "b.mp4"}, 4, nil)
 
 	model = applyUpdate(t, model, progressEventMsg(Event{
-		Input: "a.mp4", Stage: pipeline.StageDone, Message: "done", Detail: "wrote a.srt", Cached: false,
+		Input: "a.mp4", Stage: pipeline.StageDone, Detail: "wrote a.srt", Cached: false,
 	}))
 	model = applyUpdate(t, model, progressEventMsg(Event{
-		Input: "b.mp4", Stage: pipeline.StageDone, Message: "done", Detail: "cached", Cached: true,
+		Input: "b.mp4", Stage: pipeline.StageDone, Detail: "cached", Cached: true,
 	}))
 
 	if model.rows[0].State != stateDone {

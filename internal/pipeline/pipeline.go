@@ -211,7 +211,7 @@ func (r *Runner) ensureAudio(ctx context.Context, identity audioIdentity) (Artif
 	_, fromCache, err := ensureArtifact(r.Store, canRead, path, func() (struct{}, error) {
 		return struct{}{}, nil
 	}, func() (struct{}, error) {
-		r.report(StageAudio, "extracting with ffmpeg")
+		r.report(StageAudio, "extracting audio file with ffmpeg")
 		if err := r.Store.EnsureDir(path); err != nil {
 			return struct{}{}, err
 		}
@@ -238,7 +238,7 @@ func (r *Runner) ensureAudio(ctx context.Context, identity audioIdentity) (Artif
 
 	fromCache = fromCache && persistent
 	if fromCache {
-		r.report(StageAudio, "cache hit %s", path)
+		r.report(StageAudio, "reusing cached audio file %s", path)
 	}
 	artifact := Artifact{Kind: "audio", Key: identity.Key, Path: path, FromCache: fromCache}
 	r.audioMemo = &memoAudio{Artifact: artifact}
@@ -271,7 +271,7 @@ func (r *Runner) EnsureTranscript(ctx context.Context, mediaPath string) (Artifa
 		if err := r.Store.ReadJSON(path, &t); err != nil {
 			return nil, err
 		}
-		r.report(StageTranscribe, "cache hit %s", path)
+		r.report(StageTranscribe, "reusing cached transcription %s", path)
 		return &t, nil
 	}, func() (*transcript.Transcript, error) {
 		if r.Store.CanRead("transcribe") && r.Store.Exists(rawPath) {
@@ -287,7 +287,7 @@ func (r *Runner) EnsureTranscript(ctx context.Context, mediaPath string) (Artifa
 			if err := r.Store.WriteJSON(path, t); err != nil {
 				return nil, err
 			}
-			r.report(StageTranscribe, "rebuilt normalized transcript from raw cache")
+			r.report(StageTranscribe, "rebuilding transcription from cached Deepgram response")
 			fromRaw = true
 			return &t, nil
 		}
@@ -296,7 +296,7 @@ func (r *Runner) EnsureTranscript(ctx context.Context, mediaPath string) (Artifa
 		if err != nil {
 			return nil, err
 		}
-		r.report(StageTranscribe, "calling Deepgram")
+		r.report(StageTranscribe, "calling Deepgram to get a transcription")
 		contentType := media.AudioContentType(r.Opts.Audio.Format)
 		t, raw, err := r.transcriber().TranscribeFile(ctx, audioArtifact.Path, contentType, r.Opts.Deepgram)
 		if err != nil {
@@ -347,10 +347,10 @@ func (r *Runner) ensureCues(ctx context.Context, mediaPath string, cueOpts subti
 		if err := r.Store.ReadJSON(path, &cues); err != nil {
 			return subtitle.CueSet{}, err
 		}
-		r.report(StageCues, "cache hit %s", path)
+		r.report(StageCues, "reusing cached subtitle cues %s", path)
 		return cues, nil
 	}, func() (subtitle.CueSet, error) {
-		r.report(StageCues, "building subtitle cues")
+		r.report(StageCues, "building subtitle cues from transcription")
 		cues, err := subtitle.BuildCues(*t, cueOpts)
 		if err != nil {
 			return subtitle.CueSet{}, err
@@ -392,7 +392,7 @@ func (r *Runner) EnsureSubtitle(ctx context.Context, mediaPath string, format st
 
 	cachePath := r.Store.Path("outputs", key, format)
 	_, _, err = ensureArtifact(r.Store, r.Store.CanRead("render"), cachePath, r.renderCacheHit(cachePath), func() (struct{}, error) {
-		r.report(StageRender, "writing %s subtitle", format)
+		r.report(StageRender, "writing %s subtitle file", format)
 		rendered, err := subtitle.Render(cues, format)
 		if err != nil {
 			return struct{}{}, err
@@ -438,7 +438,7 @@ func (r *Runner) EnsureScript(ctx context.Context, mediaPath string, format stri
 
 	cachePath := r.Store.Path("outputs", key, format)
 	_, _, err = ensureArtifact(r.Store, r.Store.CanRead("render"), cachePath, r.renderCacheHit(cachePath), func() (struct{}, error) {
-		r.report(StageRender, "writing %s script", format)
+		r.report(StageRender, "writing %s script file from transcription", format)
 		content := strings.TrimSpace(t.Text) + "\n"
 		return struct{}{}, r.Store.WriteFile(cachePath, []byte(content), 0o644)
 	})
@@ -475,7 +475,7 @@ func (r *Runner) EnsureWords(ctx context.Context, mediaPath string, outputPath s
 
 	cachePath := r.Store.Path("outputs", key, "json")
 	_, _, err = ensureArtifact(r.Store, r.Store.CanRead("render"), cachePath, r.renderCacheHit(cachePath), func() (struct{}, error) {
-		r.report(StageRender, "writing words json")
+		r.report(StageRender, "writing word timings json file")
 		return struct{}{}, r.Store.WriteJSON(cachePath, t.Words)
 	})
 	if err != nil {
@@ -501,7 +501,7 @@ func (r *Runner) CacheRoot() string {
 // itself is the artifact, so a hit only needs to be reported.
 func (r *Runner) renderCacheHit(path string) func() (struct{}, error) {
 	return func() (struct{}, error) {
-		r.report(StageRender, "cache hit %s", path)
+		r.report(StageRender, "reusing cached output file %s", path)
 		return struct{}{}, nil
 	}
 }

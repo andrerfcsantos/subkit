@@ -51,11 +51,10 @@ type Event struct {
 	Message string
 	Err     error
 
-	// Detail and Cached are only populated on the terminal StageDone event and
-	// are consumed exclusively by the TUI reporter. Detail is a human summary of
-	// the outcome (e.g. "wrote clip.srt", "wrote 2 files", "cached"); Cached is
-	// true when nothing new was written for the input. Message is left
-	// untouched so the plain reporter is unaffected.
+	// Detail and Cached are only populated on the terminal StageDone event,
+	// which exists for the TUI reporter alone. Detail is a human summary of the
+	// outcome (e.g. "wrote clip.srt", "wrote 2 files", "cached"); Cached is true
+	// when nothing new was written for the input.
 	Detail string
 	Cached bool
 }
@@ -141,8 +140,11 @@ type plainReporter struct {
 	mu     sync.Mutex
 }
 
+// Report prints one progress line per event. Write and done events are
+// skipped: the command prints the per-input outcome ("wrote clip.srt") itself
+// once the run finishes, so repeating it here would only add noise.
 func (r *plainReporter) Report(event Event) {
-	if event.Message == "" || event.Stage == pipeline.StageWrite {
+	if event.Message == "" || event.Stage == pipeline.StageWrite || event.Stage == pipeline.StageDone {
 		return
 	}
 	if !r.prefix && event.Stage == pipeline.StageQueued {

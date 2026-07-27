@@ -263,7 +263,7 @@ func runBatchWithProcessor(ctx context.Context, out io.Writer, opts pipeline.Opt
 			return fileResult{Input: job.Input, Err: err}
 		}
 		detail, cached := summarizeOutputs(outputs)
-		reporter.Report(batch.Event{Input: job.Input, Stage: pipeline.StageDone, Message: "done", Detail: detail, Cached: cached})
+		reporter.Report(batch.Event{Input: job.Input, Stage: pipeline.StageDone, Detail: detail, Cached: cached})
 		return fileResult{Input: job.Input, Outputs: outputs}
 	})
 
