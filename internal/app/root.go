@@ -19,6 +19,7 @@ type outputSpec struct {
 	Kind      string
 	Format    string
 	Algorithm string
+	File      string
 }
 
 func NewRootCommand() *cobra.Command {
@@ -54,7 +55,7 @@ func NewRootCommand() *cobra.Command {
 			if len(selectedFormats) == 0 {
 				selectedFormats = []string{"srt"}
 			}
-			jobs, err := planSubtitleJobs(inputs, selectedFormats, outputDir, batch.OutputTemplate)
+			jobs, err := planSubtitleJobs(inputs, selectedFormats, outPath, outputDir, batch.OutputTemplate)
 			if err != nil {
 				return err
 			}
@@ -64,6 +65,7 @@ func NewRootCommand() *cobra.Command {
 	addPipelineFlags(subtitleCmd, &opts)
 	addBatchFlags(subtitleCmd, &batch)
 	subtitleCmd.Flags().StringArrayVarP(&formats, "format", "f", []string{"srt"}, "subtitle format; repeat or comma-separate values: srt,vtt")
+	addOutputFlag(subtitleCmd, &outPath, "write the subtitle file to this exact path")
 	subtitleCmd.Flags().StringVar(&outputDir, "output-dir", "", "directory for generated subtitle files")
 	root.AddCommand(subtitleCmd)
 
@@ -72,11 +74,13 @@ func NewRootCommand() *cobra.Command {
 		Short: "Generate one or more outputs from media files",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			inputs, err := resolveInputs(args)
+			// Validate the specs before touching the filesystem so a typo in
+			// an --output value is reported on its own.
+			specs, err := parseOutputSpecs(outputs)
 			if err != nil {
 				return err
 			}
-			specs, err := parseOutputSpecs(outputs)
+			inputs, err := resolveInputs(args)
 			if err != nil {
 				return err
 			}
@@ -92,7 +96,7 @@ func NewRootCommand() *cobra.Command {
 	}
 	addPipelineFlags(generateCmd, &opts)
 	addBatchFlags(generateCmd, &batch)
-	generateCmd.Flags().StringArrayVarP(&outputs, "output", "o", nil, "output spec; repeat or comma-separate values like subtitle:srt,script:txt,words:json")
+	generateCmd.Flags().StringArrayVarP(&outputs, "output", "o", nil, "output spec; repeat or comma-separate values like subtitle:srt,script:txt,words:json; append file=<path> to send one spec to an exact path")
 	generateCmd.Flags().StringVar(&outputDir, "output-dir", "", "directory for generated output files")
 	root.AddCommand(generateCmd)
 
@@ -102,7 +106,7 @@ func NewRootCommand() *cobra.Command {
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if outPath == "" && outputDir == "" && batch.OutputTemplate == "" && !(opts.Cache.CacheAudio && !opts.Cache.NoCache) {
-				return fmt.Errorf("extract-audio requires --out, --output-dir, or --output-template unless persistent audio caching is enabled with --cache-audio")
+				return fmt.Errorf("extract-audio requires --output, --output-dir, or --output-template unless persistent audio caching is enabled with --cache-audio")
 			}
 			inputs, err := resolveInputs(args)
 			if err != nil {
@@ -117,7 +121,8 @@ func NewRootCommand() *cobra.Command {
 	}
 	addAudioFlags(extractCmd, &opts.Audio)
 	addBatchFlags(extractCmd, &batch)
-	extractCmd.Flags().StringVar(&outPath, "out", "", "copy artifact to this path")
+	addOutputFlag(extractCmd, &outPath, "copy the audio artifact to this exact path")
+	addLegacyOutFlag(extractCmd, &outPath, "copy the audio artifact to this exact path")
 	extractCmd.Flags().StringVar(&outputDir, "output-dir", "", "directory for copied audio artifacts")
 	root.AddCommand(extractCmd)
 
@@ -139,7 +144,8 @@ func NewRootCommand() *cobra.Command {
 	}
 	addPipelineFlags(transcribeCmd, &opts)
 	addBatchFlags(transcribeCmd, &batch)
-	transcribeCmd.Flags().StringVar(&outPath, "out", "", "copy normalized transcript JSON to this path")
+	addOutputFlag(transcribeCmd, &outPath, "copy the normalized transcript JSON to this exact path")
+	addLegacyOutFlag(transcribeCmd, &outPath, "copy the normalized transcript JSON to this exact path")
 	transcribeCmd.Flags().StringVar(&outputDir, "output-dir", "", "directory for copied transcript artifacts")
 	root.AddCommand(transcribeCmd)
 
@@ -161,7 +167,8 @@ func NewRootCommand() *cobra.Command {
 	}
 	addPipelineFlags(cuesCmd, &opts)
 	addBatchFlags(cuesCmd, &batch)
-	cuesCmd.Flags().StringVar(&outPath, "out", "", "copy cue JSON to this path")
+	addOutputFlag(cuesCmd, &outPath, "copy the cue JSON to this exact path")
+	addLegacyOutFlag(cuesCmd, &outPath, "copy the cue JSON to this exact path")
 	cuesCmd.Flags().StringVar(&outputDir, "output-dir", "", "directory for copied cue artifacts")
 	root.AddCommand(cuesCmd)
 
@@ -170,11 +177,13 @@ func NewRootCommand() *cobra.Command {
 		Short: "Render subtitle/script/words outputs from cached or rebuilt artifacts",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			inputs, err := resolveInputs(args)
+			// Validate the specs before touching the filesystem so a typo in
+			// an --output value is reported on its own.
+			specs, err := parseOutputSpecs(outputs)
 			if err != nil {
 				return err
 			}
-			specs, err := parseOutputSpecs(outputs)
+			inputs, err := resolveInputs(args)
 			if err != nil {
 				return err
 			}
@@ -190,7 +199,7 @@ func NewRootCommand() *cobra.Command {
 	}
 	addPipelineFlags(renderCmd, &opts)
 	addBatchFlags(renderCmd, &batch)
-	renderCmd.Flags().StringArrayVarP(&outputs, "output", "o", []string{"subtitle:srt"}, "output spec; repeat or comma-separate values like subtitle:srt,script:txt,words:json")
+	renderCmd.Flags().StringArrayVarP(&outputs, "output", "o", []string{"subtitle:srt"}, "output spec; repeat or comma-separate values like subtitle:srt,script:txt,words:json; append file=<path> to send one spec to an exact path")
 	renderCmd.Flags().StringVar(&outputDir, "output-dir", "", "directory for generated output files")
 	root.AddCommand(renderCmd)
 
@@ -312,9 +321,21 @@ func parseOutputSpecs(values []string) ([]outputSpec, error) {
 			return nil, fmt.Errorf("output %q should look like kind:format", value)
 		}
 		spec := outputSpec{Kind: kind, Format: format}
-		for _, part := range parts[2:] {
+		options := parts[2:]
+		for i := 0; i < len(options); i++ {
+			part := options[i]
 			key, optionValue, ok := strings.Cut(part, "=")
 			key = strings.ToLower(strings.TrimSpace(key))
+			if key == "file" && ok {
+				// A file option swallows the rest of the spec so paths that
+				// contain colons, like C:\out\movie.srt, survive the split.
+				optionValue = strings.TrimSpace(strings.Join(append([]string{optionValue}, options[i+1:]...), ":"))
+				if optionValue == "" {
+					return nil, fmt.Errorf("output %q has option %q; options should look like key=value", value, part)
+				}
+				spec.File = optionValue
+				break
+			}
 			optionValue = strings.TrimSpace(optionValue)
 			if !ok || key == "" || optionValue == "" {
 				return nil, fmt.Errorf("output %q has option %q; options should look like key=value", value, part)

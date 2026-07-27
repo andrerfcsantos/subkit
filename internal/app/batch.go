@@ -107,6 +107,19 @@ func addBatchFlags(cmd *cobra.Command, flags *batchFlags) {
 	cmd.Flags().BoolVar(&flags.FailFast, "fail-fast", false, "cancel remaining batch work after the first file failure")
 }
 
+// addOutputFlag registers the single-file output flag for commands that take
+// one input and produce one file.
+func addOutputFlag(cmd *cobra.Command, path *string, usage string) {
+	cmd.Flags().StringVarP(path, "output", "o", "", usage)
+}
+
+// addLegacyOutFlag keeps the old --out spelling working for the artifact
+// commands that shipped with it, writing to the same target as --output.
+func addLegacyOutFlag(cmd *cobra.Command, path *string, usage string) {
+	cmd.Flags().StringVar(path, "out", "", usage)
+	_ = cmd.Flags().MarkDeprecated("out", "use --output instead")
+}
+
 func resolveInputs(args []string) ([]string, error) {
 	var inputs []string
 	seen := map[string]bool{}
@@ -147,14 +160,27 @@ func resolveInputs(args []string) ([]string, error) {
 	return inputs, nil
 }
 
-func planSubtitleJobs(inputs []string, formats []string, outputDir string, outputTemplate string) ([]batchJob, error) {
+func planSubtitleJobs(inputs []string, formats []string, outPath string, outputDir string, outputTemplate string) ([]batchJob, error) {
+	if outPath != "" {
+		if len(inputs) > 1 {
+			return nil, fmt.Errorf("--output cannot be used with multiple input files; use --output-dir or --output-template")
+		}
+		if len(formats) > 1 {
+			return nil, fmt.Errorf("--output cannot be used with multiple subtitle formats; use --output-dir or --output-template")
+		}
+	}
+
 	var jobs []batchJob
 	for _, input := range inputs {
 		job := batchJob{Input: input}
 		for _, format := range formats {
-			path, err := planOutputPath(input, "subtitle", format, outputDir, outputTemplate)
-			if err != nil {
-				return nil, err
+			path := outPath
+			if path == "" {
+				var err error
+				path, err = planOutputPath(input, "subtitle", format, outputDir, outputTemplate)
+				if err != nil {
+					return nil, err
+				}
 			}
 			job.Outputs = append(job.Outputs, plannedOutput{Kind: "subtitle", Format: format, Path: path})
 		}
@@ -164,14 +190,26 @@ func planSubtitleJobs(inputs []string, formats []string, outputDir string, outpu
 }
 
 func planRenderJobs(inputs []string, specs []outputSpec, outputDir string, outputTemplate string) ([]batchJob, error) {
+	if len(inputs) > 1 {
+		for _, spec := range specs {
+			if spec.File != "" {
+				return nil, fmt.Errorf("output %s:%s: file= cannot be used with multiple input files; use --output-dir or --output-template", spec.Kind, spec.Format)
+			}
+		}
+	}
+
 	var jobs []batchJob
 	for _, input := range inputs {
 		job := batchJob{Input: input}
 		for _, spec := range specs {
 			kind := normalizeOutputKind(spec.Kind)
-			path, err := planOutputPath(input, kind, spec.Format, outputDir, outputTemplate)
-			if err != nil {
-				return nil, err
+			path := spec.File
+			if path == "" {
+				var err error
+				path, err = planOutputPath(input, kind, spec.Format, outputDir, outputTemplate)
+				if err != nil {
+					return nil, err
+				}
 			}
 			job.Outputs = append(job.Outputs, plannedOutput{Kind: kind, Format: spec.Format, Path: path, Algorithm: spec.Algorithm})
 		}
@@ -182,7 +220,7 @@ func planRenderJobs(inputs []string, specs []outputSpec, outputDir string, outpu
 
 func planArtifactJobs(inputs []string, kind string, format string, outPath string, outputDir string, outputTemplate string) ([]batchJob, error) {
 	if len(inputs) > 1 && outPath != "" {
-		return nil, fmt.Errorf("--out cannot be used with multiple input files; use --output-dir or --output-template")
+		return nil, fmt.Errorf("--output cannot be used with multiple input files; use --output-dir or --output-template")
 	}
 
 	var jobs []batchJob

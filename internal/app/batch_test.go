@@ -133,16 +133,71 @@ func TestOutputTemplateAndCollisionPlanning(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(second), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	_, err := planSubtitleJobs([]string{first, second}, []string{"srt"}, filepath.Join(dir, "out"), "")
+	_, err := planSubtitleJobs([]string{first, second}, []string{"srt"}, "", filepath.Join(dir, "out"), "")
 	if err == nil || !strings.Contains(err.Error(), "output path collision") {
 		t.Fatalf("expected output collision, got %v", err)
 	}
 }
 
-func TestArtifactOutRejectedForMultipleInputs(t *testing.T) {
+func TestArtifactOutputRejectedForMultipleInputs(t *testing.T) {
 	_, err := planArtifactJobs([]string{"a.mp4", "b.mp4"}, "audio", "flac", "one.flac", "", "")
-	if err == nil || !strings.Contains(err.Error(), "--out cannot be used") {
-		t.Fatalf("expected --out batch rejection, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "--output cannot be used") {
+		t.Fatalf("expected --output batch rejection, got %v", err)
+	}
+}
+
+func TestPlanSubtitleJobsHonorsExplicitOutput(t *testing.T) {
+	jobs, err := planSubtitleJobs([]string{filepath.Join("media", "movie.mp4")}, []string{"srt"}, "try-netflix.srt", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || len(jobs[0].Outputs) != 1 {
+		t.Fatalf("jobs = %#v, want one job with one output", jobs)
+	}
+	if jobs[0].Outputs[0].Path != "try-netflix.srt" {
+		t.Fatalf("output path = %q, want try-netflix.srt", jobs[0].Outputs[0].Path)
+	}
+}
+
+func TestPlanSubtitleJobsRejectsOutputForBatches(t *testing.T) {
+	_, err := planSubtitleJobs([]string{"a.mp4", "b.mp4"}, []string{"srt"}, "one.srt", "", "")
+	if err == nil || !strings.Contains(err.Error(), "multiple input files") {
+		t.Fatalf("expected multi-input rejection, got %v", err)
+	}
+
+	_, err = planSubtitleJobs([]string{"a.mp4"}, []string{"srt", "vtt"}, "one.srt", "", "")
+	if err == nil || !strings.Contains(err.Error(), "multiple subtitle formats") {
+		t.Fatalf("expected multi-format rejection, got %v", err)
+	}
+}
+
+func TestPlanRenderJobsHonorsSpecFileOption(t *testing.T) {
+	input := filepath.Join("media", "movie.mp4")
+	specs := []outputSpec{
+		{Kind: "subtitle", Format: "srt", File: "netflix.srt"},
+		{Kind: "script", Format: "txt"},
+	}
+	jobs, err := planRenderJobs([]string{input}, specs, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || len(jobs[0].Outputs) != 2 {
+		t.Fatalf("jobs = %#v, want one job with two outputs", jobs)
+	}
+	if jobs[0].Outputs[0].Path != "netflix.srt" {
+		t.Fatalf("subtitle path = %q, want netflix.srt", jobs[0].Outputs[0].Path)
+	}
+	want := filepath.Join("media", "movie.script.txt")
+	if jobs[0].Outputs[1].Path != want {
+		t.Fatalf("script path = %q, want %q", jobs[0].Outputs[1].Path, want)
+	}
+}
+
+func TestPlanRenderJobsRejectsSpecFileForBatches(t *testing.T) {
+	specs := []outputSpec{{Kind: "subtitle", Format: "srt", File: "one.srt"}}
+	_, err := planRenderJobs([]string{"a.mp4", "b.mp4"}, specs, "", "")
+	if err == nil || !strings.Contains(err.Error(), "file= cannot be used with multiple input files") {
+		t.Fatalf("expected file= batch rejection, got %v", err)
 	}
 }
 
@@ -223,7 +278,7 @@ func TestRunBatchAggregatesFailuresAndContinues(t *testing.T) {
 	}
 }
 
-func TestRootCommandRejectsOutWithMultipleInputs(t *testing.T) {
+func TestRootCommandRejectsOutputWithMultipleInputs(t *testing.T) {
 	dir := t.TempDir()
 	first := filepath.Join(dir, "a.mp4")
 	second := filepath.Join(dir, "b.mp4")
@@ -234,10 +289,10 @@ func TestRootCommandRejectsOutWithMultipleInputs(t *testing.T) {
 	var out bytes.Buffer
 	cmd.SetOut(&out)
 	cmd.SetErr(&out)
-	cmd.SetArgs([]string{"extract-audio", first, second, "--out", filepath.Join(dir, "one.flac"), "--progress", "off"})
+	cmd.SetArgs([]string{"extract-audio", first, second, "-o", filepath.Join(dir, "one.flac"), "--progress", "off"})
 	err := cmd.Execute()
-	if err == nil || !strings.Contains(err.Error(), "--out cannot be used") {
-		t.Fatalf("expected --out rejection, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "--output cannot be used") {
+		t.Fatalf("expected --output rejection, got %v", err)
 	}
 }
 
@@ -252,7 +307,7 @@ func TestRootCommandRejectsExtractAudioWithoutOutputByDefault(t *testing.T) {
 	cmd.SetErr(&out)
 	cmd.SetArgs([]string{"--cache-dir", filepath.Join(dir, "cache"), "extract-audio", input, "--progress", "off"})
 	err := cmd.Execute()
-	if err == nil || !strings.Contains(err.Error(), "extract-audio requires --out") {
+	if err == nil || !strings.Contains(err.Error(), "extract-audio requires --output") {
 		t.Fatalf("expected missing output rejection, got %v", err)
 	}
 }

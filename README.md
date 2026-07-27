@@ -36,6 +36,27 @@ Run locally with your own media file (sample media is not checked into the repos
 go run ./cmd/subkit subtitle ./your-video.mp4 --language pt-PT --model general --format srt --format vtt
 ```
 
+## Single output file
+
+When one input produces one output, `-o, --output` sets its exact path. This is the quickest way to try the same input with different options and compare the results side by side:
+
+```bash
+subkit subtitle movie.mp4 --subtitle-algorithm netflix -o netflix.srt
+subkit subtitle movie.mp4 --subtitle-algorithm deepgram -o deepgram.srt
+subkit transcribe movie.mp4 -o movie.transcript.json
+```
+
+`-o` works on `subtitle`, `extract-audio`, `transcribe`, and `cues`. It is rejected when the run has more than one input file, or when `subtitle` was given more than one `--format` — use `--output-dir` or `--output-template` for those. On the artifact commands `--out` is a deprecated alias for `--output`.
+
+`generate` and `render` already spend `-o, --output` on output specs, so there the exact path is a `file=` option on the spec itself:
+
+```bash
+subkit render movie.mp4 --output subtitle:srt:algorithm=netflix:file=netflix.srt
+subkit generate movie.mp4 --output subtitle:srt:file=subs.srt --output script:txt
+```
+
+Specs without a `file=` option keep their derived names, so only the spec you point somewhere moves. Because a spec is colon-separated, `file=` swallows the rest of the value — put it last, and paths containing colons (`file=C:\out\movie.srt`) still work.
+
 Batch runs accept explicit files or globs. Inputs are processed concurrently with a default limit of four files at a time:
 
 ```bash
@@ -51,7 +72,7 @@ subkit generate "./data/*.mp4" --output subtitle:srt --output words:json --outpu
 
 Progress defaults to an interactive Bubble Tea view for multi-file terminal runs and plain logs when output is redirected. Override with `--progress auto|tui|plain|off`. Batch runs continue after per-file failures and print an error summary at the end; use `--fail-fast` to cancel remaining queued work after the first failure.
 
-For `extract-audio`, `transcribe`, and `cues`, `--out` remains a single-input exact path. Use `--output-dir` or `--output-template` for batch copies.
+For `extract-audio`, `transcribe`, and `cues`, `--output` is a single-input exact path. Use `--output-dir` or `--output-template` for batch copies.
 
 ## Defaults
 
@@ -127,7 +148,7 @@ C:\Users\andre\AppData\Local\subkit
 
 Cache keys include the source media hash, step options, pipeline version, and for audio extraction the ffmpeg version string.
 
-By default, audio extraction writes a temporary run-local artifact for provider upload or explicit copies. `extract-audio` therefore needs `--out`, `--output-dir`, or `--output-template` unless `--cache-audio` is set.
+By default, audio extraction writes a temporary run-local artifact for provider upload or explicit copies. `extract-audio` therefore needs `--output`, `--output-dir`, or `--output-template` unless `--cache-audio` is set.
 
 ## Transcript schema
 
