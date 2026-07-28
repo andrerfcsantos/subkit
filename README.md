@@ -12,6 +12,22 @@ Each stage is cached independently. Re-running the same command with the same in
 
 Audio artifacts are temporary by default because they can grow quickly. Transcripts, raw provider responses, cues, and rendered outputs remain cached by default. Use `--cache-audio` when you want normalized audio artifacts to be stored and reused persistently.
 
+## Installation
+
+macOS, via Homebrew and the [tap](https://github.com/andrerfcsantos/homebrew-tap):
+
+```bash
+brew install andrerfcsantos/tap/subkit
+```
+
+Windows, via winget:
+
+```bash
+winget install AndreSantos.Subkit
+```
+
+Installers (MSI), disk images (DMG), and plain archives for every supported platform are also attached to each [release](https://github.com/andrerfcsantos/subkit/releases). None of the macOS artifacts are signed or notarized with an Apple Developer ID; the Homebrew cask clears the quarantine attribute on install, but the DMG has to be allowed manually through Gatekeeper.
+
 ## Commands
 
 ```bash
@@ -168,7 +184,15 @@ Those fields map reasonably well to common STT providers: Deepgram utterances/pa
 
 ## Releases
 
-Releases are cut by pushing a `v*` tag, which runs GoReleaser through GitHub Actions. The release configuration depends on [GoReleaser Pro](https://goreleaser.com/pro/) features (MSI, DMG, and winget packaging), so reproducing a full release locally requires a Pro license and the `GORELEASER_KEY`, `WINGET_GITHUB_TOKEN` secrets. Plain `go build ./cmd/subkit` is enough for local development builds.
+Releases are cut by pushing a `v*` tag, which runs GoReleaser through GitHub Actions. A single run publishes everything: GitHub release artifacts, a pull request against [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs), and a cask pushed to [andrerfcsantos/homebrew-tap](https://github.com/andrerfcsantos/homebrew-tap).
+
+The release configuration depends on [GoReleaser Pro](https://goreleaser.com/pro/) features (MSI, DMG, and winget packaging), so reproducing a full release locally requires a Pro license and the `GORELEASER_KEY`, `WINGET_GITHUB_TOKEN`, and `HOMEBREW_TAP_GITHUB_TOKEN` secrets. Plain `go build ./cmd/subkit` is enough for local development builds.
+
+The Homebrew cask is skipped automatically on prerelease tags (`skip_upload: auto`). To rehearse the packaging without publishing anything:
+
+```bash
+goreleaser release --snapshot --clean --skip=publish
+```
 
 ## Notes
 

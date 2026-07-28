@@ -70,6 +70,27 @@ release:
     owner: andrerfcsantos
     name: subkit
 
+homebrew_casks:
+  - name: subkit
+    ids:
+      - subkit
+    binaries:
+      - subkit
+    homepage: https://github.com/andrerfcsantos/subkit
+    description: CLI for generating subtitle and transcript artifacts from media files
+    skip_upload: auto
+    hooks:
+      post:
+        install: |
+          if OS.mac?
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/subkit"]
+          end
+    repository:
+      owner: andrerfcsantos
+      name: homebrew-tap
+      branch: main
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+
 winget:
   - name: subkit
     package_identifier: AndreSantos.Subkit
