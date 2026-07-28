@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Caching — subkit</title>
+<meta name="description" content="How subkit caches every pipeline stage: what goes into a key, when artefacts are invalidated, and how to inspect or clean the cache.">
+<meta name="theme-color" content="#0b0b0d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%230b0b0d'/%3E%3Crect x='5' y='20' width='22' height='4' rx='1' fill='%23f5a524'/%3E%3Crect x='9' y='13' width='14' height='3' rx='1' fill='%23f2f0ec'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=Archivo+Black&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+<style>
+.stages { display: flex; flex-direction: column; gap: 2px; margin: 0 0 24px; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.stage { display: grid; grid-template-columns: 132px minmax(0,1fr); gap: 18px; background: var(--panel); padding: 16px 18px; align-items: baseline; }
+@media (max-width: 620px) { .stage { grid-template-columns: 1fr; gap: 4px; } }
+.stage .name { font-family: var(--mono); font-size: 13px; color: var(--amber); }
+.stage .key { font-size: 13.5px; color: var(--grey); line-height: 1.6; }
+.stage .key b { color: var(--white); font-weight: 500; }
+.stage.temp { background: var(--panel-2); }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="rail l" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div class="rail r" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+
+<header class="topbar">
+  <div class="wrap">
+    <a class="logo" href="index.html">sub<span>kit</span></a>
+    <nav aria-label="Main">
+      <ul class="topnav">
+        <li><a href="install.html">Install</a></li>
+        <li><a href="cli.html">CLI</a></li>
+        <li><a href="algorithms.html">Algorithms</a></li>
+        <li><a href="caching.html" aria-current="page">Caching</a></li>
+        <li><a href="https://github.com/andrerfcsantos/subkit">GitHub ↗</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap doc">
+    <nav class="toc" aria-label="On this page">
+      <h2>On this page</h2>
+      <ul>
+        <li><a href="#idea">The idea</a></li>
+        <li><a href="#keys">Cache keys</a></li>
+        <li><a href="#audio">Audio is temporary</a></li>
+        <li><a href="#invalidate">Invalidating</a></li>
+        <li><a href="#inspect">Inspecting</a></li>
+        <li><a href="#where">Where it lives</a></li>
+      </ul>
+    </nav>
+
+    <article class="doc-body">
+      <p class="eyebrow">Documentation</p>
+      <h1>Caching</h1>
+      <p class="lede">Transcription is the expensive step — in time and in money. subkit treats the whole pipeline as a chain of cached artefacts so that step happens once per file, no matter how many times you change your mind about the output.</p>
+
+      <h2 id="idea">The idea</h2>
+      <p>Each stage writes an artefact keyed by its inputs. Re-running the same command with the same input and options reuses those artefacts, and if a final output file has gone missing it is restored from the render cache rather than rebuilt.</p>
+      <div class="code">
+        <div class="code-head"><span class="fname">bash</span></div>
+<pre><span class="prompt"></span>subkit subtitle movie.mp4
+<span class="t-ok">  ✓ movie.srt</span>  <span class="t-cm">— 31.4s: ffmpeg, Deepgram, cues, render</span>
+
+<span class="prompt"></span>rm movie.srt
+<span class="prompt"></span>subkit subtitle movie.mp4
+<span class="t-ok">  ✓ movie.srt</span>  <span class="t-cm">— 0.08s: restored from the render cache</span></pre>
+      </div>
+      <p>The useful consequence is that changing a <em>late</em> option is cheap. Switching cue algorithm, adding a format, or re-rendering into a different directory all reuse the transcript, so they cost no provider call at all.</p>
+
+      <h2 id="keys">Cache keys</h2>
+      <p>Keys are hashes over the things that would change the result. Each stage keys off the artefact above it, so invalidating something early cascades and something late does not:</p>
+      <div class="stages">
+        <div class="stage temp">
+          <span class="name">audio</span>
+          <span class="key"><b>source media hash</b> + audio options (format, stream, channels, sample rate) + pipeline version + <b>the ffmpeg version string</b></span>
+        </div>
+        <div class="stage">
+          <span class="name">transcript</span>
+          <span class="key"><b>audio key</b> + provider options (model, language, punctuate, paragraphs, smart-format, diarize, utterances) + pipeline version</span>
+        </div>
+        <div class="stage">
+          <span class="name">cues</span>
+          <span class="key"><b>transcript key</b> + subtitle options (algorithm and every <code>--subtitle-*</code> value) + pipeline version</span>
+        </div>
+        <div class="stage">
+          <span class="name">render</span>
+          <span class="key"><b>cue or transcript key</b> + output kind and format + pipeline version</span>
+        </div>
+      </div>
+      <p>So: upgrading ffmpeg invalidates cached audio but not the transcript. Changing <code>--model</code> invalidates the transcript and everything after it. Changing <code>--subtitle-algorithm</code> invalidates only cues and renders. Adding <code>--output words:json</code> to a file you have already transcribed invalidates nothing — it is a new render off an existing transcript.</p>
+      <div class="note">The raw provider response is cached alongside the normalized transcript, so a pipeline-version bump can often rebuild the normalized transcript from the stored response instead of calling Deepgram again.</div>
+
+      <h2 id="audio">Audio is temporary by default</h2>
+      <p>Normalized audio grows quickly, so it is <b>not</b> kept by default — extraction writes a run-local artefact used for the provider upload or an explicit copy, and then it goes away. Transcripts, raw provider responses, cues and rendered outputs are all cached persistently.</p>
+      <div class="code">
+        <div class="code-head"><span class="fname">bash</span><button class="copy">Copy</button></div>
+<pre><span class="prompt"></span>subkit subtitle movie.mp4 <span class="t-fl">--cache-audio</span>   <span class="t-cm"># keep and reuse audio</span></pre>
+      </div>
+      <p>This is also why <code>extract-audio</code> insists on <code>--output</code>, <code>--output-dir</code> or <code>--output-template</code> unless <code>--cache-audio</code> is set: without one of them, it would extract audio and then throw it away.</p>
+
+      <h2 id="invalidate">Invalidating</h2>
+      <table class="dl">
+        <thead><tr><th>Flag</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td>--rerun &lt;steps&gt;</td><td>Rerun selected steps and everything downstream. Accepts <code>audio</code>, <code>transcribe</code>, <code>cues</code>, <code>render</code> or <code>all</code>, repeated or comma-separated.</td></tr>
+          <tr><td>--refresh</td><td>Ignore every cache read and rebuild all artefacts. Results are still written back.</td></tr>
+          <tr><td>--no-cache</td><td>Neither read nor write the persistent cache. Nothing is left behind.</td></tr>
+          <tr><td>--cache-dir &lt;path&gt;</td><td>Use a different cache root — handy for a per-project cache you can delete wholesale.</td></tr>
+        </tbody>
+      </table>
+      <div class="code">
+        <div class="code-head"><span class="fname">bash</span><button class="copy">Copy</button></div>
+<pre><span class="prompt"></span>subkit subtitle movie.mp4 <span class="t-fl">--rerun</span> transcribe
+<span class="prompt"></span>subkit subtitle movie.mp4 <span class="t-fl">--rerun</span> audio,transcribe
+<span class="prompt"></span>subkit subtitle movie.mp4 <span class="t-fl">--refresh</span>
+<span class="prompt"></span>subkit subtitle movie.mp4 <span class="t-fl">--no-cache</span>
+<span class="prompt"></span>subkit <span class="t-fl">--cache-dir</span> ./.subkit-cache subtitle movie.mp4</pre>
+      </div>
+      <div class="note warn"><b>--rerun transcribe means a new provider call.</b> Reach for it when the transcription itself is wrong, not when you want different cues — for that, change a <code>--subtitle-*</code> flag and let the cue stage invalidate on its own.</div>
+
+      <h2 id="inspect">Inspecting</h2>
+      <div class="code">
+        <div class="code-head"><span class="fname">bash</span><button class="copy">Copy</button></div>
+<pre><span class="prompt"></span>subkit cache path    <span class="t-cm"># print the cache root</span>
+<span class="prompt"></span>subkit cache list    <span class="t-cm"># size and top-level artefact groups</span>
+<span class="prompt"></span>subkit cache clean   <span class="t-cm"># empty it</span></pre>
+      </div>
+
+      <h2 id="where">Where it lives</h2>
+      <p>The default cache root comes from Go's <code>os.UserCacheDir()</code>, with a <code>subkit</code> folder inside it:</p>
+      <table class="dl">
+        <thead><tr><th>Platform</th><th>Default root</th></tr></thead>
+        <tbody>
+          <tr><td>Windows</td><td><code>%LocalAppData%\subkit</code></td></tr>
+          <tr><td>macOS</td><td><code>~/Library/Caches/subkit</code></td></tr>
+          <tr><td>Linux</td><td><code>$XDG_CACHE_HOME/subkit</code>, or <code>~/.cache/subkit</code></td></tr>
+        </tbody>
+      </table>
+      <p>Run <code>subkit cache path</code> to see the resolved value on your machine rather than guessing from the table.</p>
+
+      <nav class="pagenav" aria-label="Pagination">
+        <a href="algorithms.html">← Cue algorithms</a>
+        <a href="index.html">Home →</a>
+      </nav>
+    </article>
+  </div>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <span>MIT · © 2026 André Santos</span>
+    <span>
+      <a href="install.html">Install</a>
+      <a href="cli.html">CLI</a>
+      <a href="algorithms.html">Algorithms</a>
+      <a href="caching.html">Caching</a>
+      <a href="https://github.com/andrerfcsantos/subkit">GitHub</a>
+    </span>
+  </div>
+</footer>
+
+<script src="site.js"></script>
+</body>
+</html>

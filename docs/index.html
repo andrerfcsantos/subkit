@@ -1,0 +1,701 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>subkit — subtitles and transcripts from any media file</title>
+<meta name="description" content="subkit is a Go command-line tool that turns video and audio into SRT, VTT, transcripts and word-level JSON. Every stage of the pipeline is cached, so the second run is free.">
+<meta name="theme-color" content="#0b0b0d">
+<meta property="og:type" content="website">
+<meta property="og:title" content="subkit — subtitles and transcripts from any media file">
+<meta property="og:description" content="One command turns a two-hour film into an .srt. Netflix-compliant cue shaping, batch runs, and a cache that means nothing is ever transcribed twice.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%230b0b0d'/%3E%3Crect x='5' y='20' width='22' height='4' rx='1' fill='%23f5a524'/%3E%3Crect x='9' y='13' width='14' height='3' rx='1' fill='%23f2f0ec'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=Archivo+Black&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+<style>
+/* ── hero ──────────────────────────────────────────────────── */
+.hero { padding: 62px 0 0; }
+.slate {
+  display: flex; gap: 18px; flex-wrap: wrap;
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: .24em;
+  text-transform: uppercase; color: var(--dim); margin-bottom: 24px;
+}
+.slate b { color: var(--amber); font-weight: 500; }
+.hero h1 { font-size: clamp(42px, 8.8vw, 108px); margin-bottom: 26px; }
+.hero .lede { margin: 0 0 42px; }
+
+/* the 2.39:1 frame */
+.frame {
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  overflow: hidden;
+  aspect-ratio: 2.39 / 1;
+  min-height: 260px;
+  background:
+    radial-gradient(130% 120% at 50% -18%, #23232e 0%, #12121a 42%, #08080b 100%);
+  box-shadow: 0 50px 110px -55px #000;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+/* projector streaks */
+.frame::before {
+  content: "";
+  position: absolute; inset: 0;
+  background: repeating-linear-gradient(114deg, rgba(255,255,255,.016) 0 2px, transparent 2px 8px);
+}
+/* vignette */
+.frame::after {
+  content: "";
+  position: absolute; inset: 0;
+  background: radial-gradient(112% 100% at 50% 46%, transparent 52%, rgba(0,0,0,.72) 100%);
+}
+
+.hud {
+  position: absolute; top: 0; left: 0; right: 0;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 14px 16px;
+  font-family: var(--mono); font-size: 11px; letter-spacing: .1em;
+  z-index: 3; pointer-events: none;
+}
+.tc { color: var(--amber); background: rgba(0,0,0,.5); padding: 4px 9px; border-radius: 2px; font-variant-numeric: tabular-nums; }
+.hud .mid { color: var(--dim); font-size: 10px; letter-spacing: .2em; }
+.rec { display: flex; align-items: center; gap: 7px; color: var(--grey); letter-spacing: .18em; }
+.rec i { width: 7px; height: 7px; border-radius: 50%; background: var(--red); animation: pulse 1.5s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .2; } }
+
+.wave { position: absolute; left: 0; right: 0; bottom: 0; height: 78px; z-index: 1; opacity: .4; }
+.wave rect { fill: var(--amber); }
+.wave .past { fill: var(--white); }
+.playhead {
+  position: absolute; bottom: 0; width: 1px; height: 78px;
+  background: linear-gradient(to top, var(--white), transparent);
+  z-index: 2; left: 0;
+}
+
+/* the caption bar — hard cuts, like real subtitles */
+.cc {
+  position: relative; z-index: 3;
+  margin-bottom: 8.5%;
+  text-align: center;
+  max-width: 82%;
+  font-size: clamp(15px, 2.5vw, 25px);
+  line-height: 1.34;
+  font-weight: 600;
+  text-shadow: 0 2px 14px rgba(0,0,0,.98), 0 0 3px #000, 0 0 24px rgba(0,0,0,.7);
+}
+.cc .l { display: block; }
+.cc .l.k { color: var(--amber); }
+.cc [data-cue] { display: none; }
+.cc [data-cue].on { display: block; }
+.cc .lang {
+  display: block;
+  font-family: var(--mono); font-size: 10px; letter-spacing: .22em;
+  text-transform: uppercase; color: var(--dim); font-weight: 400;
+  margin-top: 10px; text-shadow: none;
+}
+
+/* start strip bolted under the frame */
+.startstrip {
+  display: grid; grid-template-columns: auto minmax(0,1fr) auto;
+  align-items: center; gap: 20px;
+  border: 1px solid var(--line); border-top: 0;
+  background: var(--panel); padding: 18px 22px;
+  border-radius: 0 0 var(--r) var(--r);
+}
+.startstrip .lbl {
+  font-family: var(--mono); font-size: 10px; letter-spacing: .24em;
+  text-transform: uppercase; color: var(--amber); white-space: nowrap;
+}
+.startstrip code { font-size: 15px; color: var(--white); overflow-x: auto; display: block; white-space: nowrap; }
+.startstrip code::before { content: "$ "; color: var(--dim); }
+.startstrip .copy { border-color: var(--amber); color: var(--amber); }
+.startstrip .copy:hover { background: var(--amber); color: #1a1000; }
+@media (max-width: 760px) { .startstrip { grid-template-columns: 1fr; gap: 12px; } .startstrip .copy { justify-self: start; } }
+
+.prereq { margin: 16px 0 0; font-size: 14px; color: var(--dim); }
+.prereq a { color: var(--grey); }
+
+/* ── output tabs ───────────────────────────────────────────── */
+.outputs { display: grid; grid-template-columns: minmax(0,1fr) 250px; gap: 28px; align-items: start; }
+@media (max-width: 860px) { .outputs { grid-template-columns: 1fr; } }
+.outputs .code pre { min-height: 268px; }
+.outkey { border-left: 1px solid var(--line); padding-left: 22px; }
+@media (max-width: 860px) { .outkey { border-left: 0; border-top: 1px solid var(--line); padding: 22px 0 0; } }
+.outkey h3 { font-size: 15px; margin: 0 0 8px; font-weight: 700; }
+.outkey p { color: var(--grey); font-size: 14px; margin: 0 0 18px; line-height: 1.65; }
+.outkey .spec {
+  font-family: var(--mono); font-size: 11.5px; color: var(--amber);
+  background: rgba(245,165,36,.08); border: 1px solid rgba(245,165,36,.22);
+  border-radius: 3px; padding: 9px 11px; display: block; margin-bottom: 8px; word-break: break-all;
+}
+.outkey small { display: block; font-family: var(--mono); font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+
+/* ── pipeline strip ────────────────────────────────────────── */
+.strip { display: flex; gap: 2px; border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; flex-wrap: wrap; }
+.strip div {
+  flex: 1 1 145px; background: var(--panel); padding: 16px 15px;
+  font-family: var(--mono); font-size: 10px; letter-spacing: .18em;
+  text-transform: uppercase; color: var(--dim);
+}
+.strip div b { display: block; font-family: var(--sans); font-weight: 700; font-size: 15px; letter-spacing: -.01em; text-transform: none; color: var(--white); margin-top: 5px; }
+.strip div.io { background: var(--panel-2); }
+.strip div.io b { color: var(--amber); }
+
+/* ── reels ─────────────────────────────────────────────────── */
+.reels { display: grid; grid-template-columns: repeat(auto-fit, minmax(252px, 1fr)); gap: 18px; margin-top: 18px; }
+.reel {
+  border: 1px solid var(--line); border-radius: var(--r);
+  padding: 26px 22px 28px; background: var(--panel);
+  position: relative; overflow: hidden;
+  transition: border-color .2s, transform .2s;
+}
+.reel:hover { border-color: var(--amber); transform: translateY(-3px); }
+.reel .no { font-family: var(--disp); font-size: 52px; line-height: 1; color: #1f1f28; position: absolute; top: 10px; right: 16px; }
+.reel h3 { font-size: 17px; font-weight: 800; margin: 0 0 10px; position: relative; }
+.reel p { margin: 0; font-size: 14.5px; color: var(--grey); line-height: 1.65; position: relative; }
+
+/* ── algorithm comparison ──────────────────────────────────── */
+.versus { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; }
+.algo { border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); display: flex; flex-direction: column; }
+.algo.pick { border-color: var(--amber); }
+.algo > header {
+  display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+  padding: 18px 20px 15px; border-bottom: 1px solid var(--line);
+}
+.algo > header .flagname { font-family: var(--mono); font-size: 15px; color: var(--white); font-weight: 600; }
+.algo.pick > header .flagname { color: var(--amber); }
+.algo > header .role { font-family: var(--mono); font-size: 10px; letter-spacing: .18em; text-transform: uppercase; color: var(--dim); margin-left: auto; }
+.algo .out { flex: 1; }
+.algo .out pre { background: var(--sunk); margin: 0; padding: 18px 18px; font-size: 12.5px; line-height: 1.8; overflow-x: auto; }
+.rules { display: flex; flex-wrap: wrap; gap: 6px; padding: 16px 20px 18px; border-top: 1px solid var(--line); }
+.rules span {
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: .06em;
+  color: var(--grey); border: 1px solid var(--line-2); border-radius: 99px; padding: 4px 11px;
+}
+.algo.pick .rules span { border-color: rgba(245,165,36,.3); color: var(--amber); }
+.versus-note { margin: 20px 0 0; font-size: 14.5px; color: var(--grey); max-width: 74ch; }
+.versus-note a { color: var(--amber); }
+
+/* ── cache meter ───────────────────────────────────────────── */
+.cache { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,340px); gap: 40px; align-items: center; }
+@media (max-width: 860px) { .cache { grid-template-columns: 1fr; gap: 26px; } }
+.run { margin-bottom: 22px; }
+.run .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 8px; font-family: var(--mono); font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim); }
+.run .top b { font-family: var(--sans); font-size: 20px; letter-spacing: -.02em; text-transform: none; }
+.run .bar { height: 10px; border-radius: 99px; background: var(--panel-2); overflow: hidden; border: 1px solid var(--line); }
+.run .fill { height: 100%; border-radius: 99px; }
+.run.cold .top b { color: var(--white); }
+.run.cold .fill { width: 100%; background: linear-gradient(90deg, var(--amber-dk), var(--amber)); }
+.run.warm .top b { color: var(--green); }
+.run.warm .fill { width: 2.2%; min-width: 6px; background: var(--green); }
+.run small { display: block; margin-top: 8px; font-size: 13.5px; color: var(--grey); }
+
+/* ── install ───────────────────────────────────────────────── */
+.install { display: grid; grid-template-columns: repeat(auto-fit, minmax(258px, 1fr)); gap: 18px; }
+.card { border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); display: flex; flex-direction: column; }
+.card > header { padding: 17px 20px 14px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 11px; }
+.card .os { font-family: var(--disp); font-size: 15px; text-transform: uppercase; letter-spacing: .03em; }
+.card .arch { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--dim); letter-spacing: .1em; }
+.card .body { padding: 17px 20px 20px; flex: 1; display: flex; flex-direction: column; gap: 13px; }
+.card .cmd {
+  margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--white);
+  background: var(--sunk); border: 1px solid var(--line); border-radius: 3px;
+  padding: 12px 13px; overflow-x: auto; white-space: nowrap;
+}
+.card p { margin: 0; font-size: 13.5px; color: var(--grey); line-height: 1.6; }
+.card p a { color: var(--amber); }
+.card .copy { align-self: flex-start; margin-top: auto; }
+
+/* ── closing ───────────────────────────────────────────────── */
+.closer { display: flex; justify-content: space-between; align-items: flex-end; gap: 32px; flex-wrap: wrap; margin-top: 104px; padding: 40px 0 0; border-top: 1px solid var(--line); }
+.closer h2 { font-family: var(--disp); text-transform: uppercase; font-size: clamp(26px, 4vw, 42px); line-height: .95; margin: 0; max-width: 16ch; }
+.closer .acts { display: flex; gap: 12px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="rail l" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div class="rail r" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+
+<header class="topbar">
+  <div class="wrap">
+    <a class="logo" href="index.html">sub<span>kit</span></a>
+    <nav aria-label="Main">
+      <ul class="topnav">
+        <li><a href="#install">Install</a></li>
+        <li><a href="cli.html">CLI</a></li>
+        <li><a href="algorithms.html">Algorithms</a></li>
+        <li><a href="caching.html">Caching</a></li>
+        <li><a href="https://github.com/andrerfcsantos/subkit">GitHub ↗</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap">
+
+    <!-- ═══ HERO ═══════════════════════════════════════════ -->
+    <div class="hero">
+      <p class="slate">
+        <span>Reel <b>01</b></span><span>Go CLI</span><span>ffmpeg + Deepgram</span><span>srt · vtt · txt · json</span>
+      </p>
+      <h1 class="display">Cut subtitles<br><span class="hot">straight from the file.</span></h1>
+      <p class="lede"><b>subkit</b> extracts the audio, transcribes it, shapes the words into cues and renders every format you asked for — from one command, with every stage cached so the next run is instant.</p>
+
+      <div class="frame">
+        <div class="hud">
+          <span class="tc" id="tc">00:00:12:04</span>
+          <span class="mid" id="cuecount">CUE 001 / 614</span>
+          <span class="rec"><i></i>SUBKIT</span>
+        </div>
+
+        <svg class="wave" id="wave" viewBox="0 0 1200 78" preserveAspectRatio="none" aria-hidden="true"></svg>
+        <div class="playhead" id="playhead"></div>
+
+        <p class="cc" id="cc">
+          <span data-cue class="on">
+            <span class="l">Nobody tells you that the hard part</span>
+            <span class="l k">of subtitling isn't the words.</span>
+          </span>
+          <span data-cue>
+            <span class="l k">It's deciding where to cut them.</span>
+          </span>
+          <span data-cue>
+            <span class="l">Ninguém nos diz que a parte difícil</span>
+            <span class="l k">das legendas não são as palavras.</span>
+            <span class="lang">--language pt-PT</span>
+          </span>
+          <span data-cue>
+            <span class="l">42 characters a line. 17 a second.</span>
+            <span class="l k">Two lines, never three.</span>
+            <span class="lang">--subtitle-algorithm netflix</span>
+          </span>
+        </p>
+      </div>
+
+      <div class="startstrip">
+        <span class="lbl">Get started</span>
+        <code>subkit subtitle movie.mp4</code>
+        <button class="copy" data-copy="subkit subtitle movie.mp4">Copy</button>
+      </div>
+      <p class="prereq">Needs <code>ffmpeg</code> on your <code>PATH</code> and a <code>DEEPGRAM_API_KEY</code>. <a href="install.html">Full setup →</a></p>
+    </div>
+
+    <!-- ═══ OUTPUTS ════════════════════════════════════════ -->
+    <section id="outputs">
+      <p class="eyebrow">What comes out</p>
+      <h2 class="sec-title">Four artefacts,<br>one transcription.</h2>
+      <p class="sec-sub">Ask for as many outputs as you like in a single command. They are all rendered from the same cached transcript, so extra formats cost nothing but the write.</p>
+
+      <div class="outputs">
+        <div>
+          <div class="tabs" role="tablist" data-tabs aria-label="Output formats">
+            <button class="tab" role="tab" id="t-srt"  aria-controls="p-srt"  aria-selected="true">movie.srt</button>
+            <button class="tab" role="tab" id="t-vtt"  aria-controls="p-vtt"  aria-selected="false" tabindex="-1">movie.vtt</button>
+            <button class="tab" role="tab" id="t-txt"  aria-controls="p-txt"  aria-selected="false" tabindex="-1">movie.script.txt</button>
+            <button class="tab" role="tab" id="t-json" aria-controls="p-json" aria-selected="false" tabindex="-1">movie.words.json</button>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-srt" aria-labelledby="t-srt">
+            <div class="code">
+              <div class="code-head"><span class="fname">movie.srt</span><button class="copy">Copy</button></div>
+<pre><span class="t-ky">1</span>
+<span class="t-tc">00:00:12,040 --&gt; 00:00:15,900</span>
+Nobody tells you that the hard part
+of subtitling isn't the words.
+
+<span class="t-ky">2</span>
+<span class="t-tc">00:00:16,400 --&gt; 00:00:18,880</span>
+It's deciding where to cut them.
+</pre>
+            </div>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-vtt" aria-labelledby="t-vtt" hidden>
+            <div class="code">
+              <div class="code-head"><span class="fname">movie.vtt</span><button class="copy">Copy</button></div>
+<pre><span class="t-ky">WEBVTT</span>
+
+<span class="t-tc">00:00:12.040 --&gt; 00:00:15.900</span>
+Nobody tells you that the hard part
+of subtitling isn't the words.
+
+<span class="t-tc">00:00:16.400 --&gt; 00:00:18.880</span>
+It's deciding where to cut them.
+</pre>
+            </div>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-txt" aria-labelledby="t-txt" hidden>
+            <div class="code">
+              <div class="code-head"><span class="fname">movie.script.txt</span><button class="copy">Copy</button></div>
+<pre>Nobody tells you that the hard part of subtitling
+isn't the words. It's deciding where to cut them.
+Every provider hands back a wall of tokens with
+timestamps attached, and the shaping is left as an
+exercise for the reader.
+</pre>
+            </div>
+          </div>
+
+          <div class="panel" role="tabpanel" id="p-json" aria-labelledby="t-json" hidden>
+            <div class="code">
+              <div class="code-head"><span class="fname">movie.words.json</span><button class="copy">Copy</button></div>
+<pre>[
+  {
+    <span class="t-ky">"index"</span>: <span class="t-nu">0</span>,
+    <span class="t-ky">"text"</span>: <span class="t-st">"nobody"</span>,
+    <span class="t-ky">"punctuated"</span>: <span class="t-st">"Nobody"</span>,
+    <span class="t-ky">"start"</span>: <span class="t-nu">12.04</span>,
+    <span class="t-ky">"end"</span>: <span class="t-nu">12.44</span>,
+    <span class="t-ky">"confidence"</span>: <span class="t-nu">0.99873</span>,
+    <span class="t-ky">"speaker"</span>: <span class="t-nu">0</span>,
+    <span class="t-ky">"channel"</span>: <span class="t-nu">0</span>,
+    <span class="t-ky">"language"</span>: <span class="t-st">"en-US"</span>
+  },
+  { <span class="t-ky">"index"</span>: <span class="t-nu">1</span>, <span class="t-ky">"text"</span>: <span class="t-st">"tells"</span>, <span class="t-cm">…</span> }
+]
+</pre>
+            </div>
+          </div>
+        </div>
+
+        <aside class="outkey">
+          <h3>Ask for all four</h3>
+          <p>Every <code>--output</code> is a <span style="color:var(--white)">kind:format</span> pair. Subtitle outputs can override the cue algorithm inline.</p>
+          <code class="spec">--output subtitle:srt</code>
+          <code class="spec">--output subtitle:vtt:algorithm=netflix</code>
+          <code class="spec">--output script:txt</code>
+          <code class="spec">--output words:json</code>
+          <small style="margin-top:14px">Or <code style="background:none;border:0;padding:0">--output-template "./out/{base}.{kind}.{format}"</code></small>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ═══ PIPELINE ═══════════════════════════════════════ -->
+    <section id="pipeline">
+      <p class="eyebrow">The pipeline</p>
+      <h2 class="sec-title">Five stages.<br>Each one an artefact.</h2>
+      <p class="sec-sub">Every stage writes a cached artefact keyed by the source media hash, the step options, the pipeline version and — for audio — the ffmpeg build. Stop at any one of them, or run the lot.</p>
+
+      <div class="strip">
+        <div class="io">Input<b>Media file</b></div>
+        <div>Stage 1 · extract-audio<b>Normalized audio</b></div>
+        <div>Stage 2 · transcribe<b>Transcript</b></div>
+        <div>Stage 3 · cues<b>Cues</b></div>
+        <div class="io">Stage 4 · render<b>srt · vtt · txt · json</b></div>
+      </div>
+
+      <div class="reels">
+        <div class="reel">
+          <p class="no" aria-hidden="true">01</p>
+          <h3>Provider-neutral transcript</h3>
+          <p>Words carry text, punctuation, start and end, confidence, speaker, channel and language. Segments carry type and word ranges. Deepgram today, without a schema that assumes it.</p>
+        </div>
+        <div class="reel">
+          <p class="no" aria-hidden="true">02</p>
+          <h3>Whole seasons at a time</h3>
+          <p>Pass files or globs. Four run concurrently by default, a live terminal view tracks each one, and failures are collected into a summary instead of killing the queue.</p>
+        </div>
+        <div class="reel">
+          <p class="no" aria-hidden="true">03</p>
+          <h3>Audio stays temporary</h3>
+          <p>Normalized audio is run-local by default because it grows fast. Pass <code>--cache-audio</code> when you want it kept and reused between runs.</p>
+        </div>
+        <div class="reel">
+          <p class="no" aria-hidden="true">04</p>
+          <h3>Progress that adapts</h3>
+          <p>An interactive Bubble&nbsp;Tea view in a terminal, plain log lines when output is redirected. Force either with <code>--progress tui</code> or <code>--progress plain</code>.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ ALGORITHMS ═════════════════════════════════════ -->
+    <section id="algorithms">
+      <p class="eyebrow">Cue shaping</p>
+      <h2 class="sec-title">The hard part<br>isn't the words.</h2>
+      <p class="sec-sub">Transcription gives you tokens and timestamps. Deciding where a cue starts, where a line breaks and how long it stays on screen is a different problem — and subkit ships two answers to it. Same audio, same transcript, below:</p>
+
+      <div class="versus">
+        <div class="algo">
+          <header>
+            <span class="flagname">--subtitle-algorithm deepgram</span>
+            <span class="role">Default</span>
+          </header>
+          <div class="out">
+<pre><span class="t-ky">1</span>
+<span class="t-tc">00:00:12,040 --&gt; 00:00:14,180</span>
+<span class="t-sp">[speaker 0]</span>
+Nobody tells you that the hard part of
+
+<span class="t-ky">2</span>
+<span class="t-tc">00:00:14,180 --&gt; 00:00:17,640</span>
+subtitling isn't the words. It's deciding where to
+
+<span class="t-ky">3</span>
+<span class="t-tc">00:00:17,640 --&gt; 00:00:18,880</span>
+cut them.
+</pre>
+          </div>
+          <div class="rules">
+            <span>8 words per cue</span><span>exact word timing</span><span>speaker labels</span><span>splits on speaker change</span>
+          </div>
+        </div>
+
+        <div class="algo pick">
+          <header>
+            <span class="flagname">--subtitle-algorithm netflix</span>
+            <span class="role">Style guide</span>
+          </header>
+          <div class="out">
+<pre><span class="t-ky">1</span>
+<span class="t-tc">00:00:12,040 --&gt; 00:00:15,900</span>
+Nobody tells you that the hard part
+of subtitling isn't the words.
+
+<span class="t-ky">2</span>
+<span class="t-tc">00:00:16,400 --&gt; 00:00:18,880</span>
+It's deciding where to cut them.
+</pre>
+          </div>
+          <div class="rules">
+            <span>42 chars / line</span><span>2 lines max</span><span>17 chars / second</span><span>5⁄6s – 7s</span><span>sentence-first</span>
+          </div>
+        </div>
+      </div>
+
+      <p class="versus-note"><b style="color:var(--white)">deepgram</b> is a faithful port of <a href="https://github.com/andrerfcsantos/deepgram-go-captions">deepgram-go-captions</a> — fixed-size chunks, timing taken straight from the first and last word. <b style="color:var(--white)">netflix</b> follows the Timed Text Style Guide: it never spans a speaker change or a long silence, packs whole sentences while they fit, splits oversized ones at the best linguistic break, and favours bottom-heavy line breaks. <a href="algorithms.html">Read the full comparison →</a></p>
+    </section>
+
+    <!-- ═══ CACHE ══════════════════════════════════════════ -->
+    <section id="cache">
+      <p class="eyebrow">Caching</p>
+      <div class="cache">
+        <div>
+          <h2 class="sec-title">Run it twice.<br>Pay once.</h2>
+          <p class="sec-sub" style="margin-bottom:26px">Cache keys hash the source media, the step options, the pipeline version and the ffmpeg version string. Change a subtitle flag and only the cue and render stages rebuild — the transcription is reused. Delete an output file and it comes straight back from the render cache.</p>
+          <div class="tabs" role="tablist" data-tabs aria-label="Cache controls" style="margin-bottom:14px">
+            <button class="tab" role="tab" id="t-c1" aria-controls="p-c1" aria-selected="true">Invalidate</button>
+            <button class="tab" role="tab" id="t-c2" aria-controls="p-c2" aria-selected="false" tabindex="-1">Inspect</button>
+          </div>
+          <div class="panel" role="tabpanel" id="p-c1" aria-labelledby="t-c1">
+            <div class="code">
+<pre><span class="prompt"></span>subkit subtitle movie.mp4 <span class="t-fl">--rerun</span> transcribe  <span class="t-cm"># one stage</span>
+<span class="prompt"></span>subkit subtitle movie.mp4 <span class="t-fl">--rerun</span> audio,cues  <span class="t-cm"># several</span>
+<span class="prompt"></span>subkit subtitle movie.mp4 <span class="t-fl">--refresh</span>            <span class="t-cm"># rebuild all</span>
+<span class="prompt"></span>subkit subtitle movie.mp4 <span class="t-fl">--no-cache</span>           <span class="t-cm"># touch nothing</span>
+</pre>
+            </div>
+          </div>
+          <div class="panel" role="tabpanel" id="p-c2" aria-labelledby="t-c2" hidden>
+            <div class="code">
+<pre><span class="prompt"></span>subkit cache path                       <span class="t-cm"># where it lives</span>
+<span class="prompt"></span>subkit cache list                       <span class="t-cm"># what's in it</span>
+<span class="prompt"></span>subkit cache clean                      <span class="t-cm"># empty it</span>
+<span class="prompt"></span>subkit <span class="t-fl">--cache-dir</span> ./.subkit-cache subtitle movie.mp4
+</pre>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <div class="run cold">
+            <div class="top"><span>First run</span><b>31.4s</b></div>
+            <div class="bar"><div class="fill"></div></div>
+            <small>ffmpeg extract · Deepgram call · cue build · render</small>
+          </div>
+          <div class="run warm">
+            <div class="top"><span>Same command again</span><b>0.08s</b></div>
+            <div class="bar"><div class="fill"></div></div>
+            <small>Every artefact restored from cache. No provider call, no second bill.</small>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══ INSTALL ════════════════════════════════════════ -->
+    <section id="install">
+      <p class="eyebrow">Distribution</p>
+      <h2 class="sec-title">Install it</h2>
+      <p class="sec-sub">A single static binary, built for amd64 and arm64 on all three platforms. No runtime to install beyond ffmpeg.</p>
+
+      <div class="install">
+        <div class="card">
+          <header><span class="os">Windows</span><span class="arch">x64 · arm64</span></header>
+          <div class="body">
+            <pre class="cmd">winget install AndreSantos.Subkit</pre>
+            <p>Or run the <a href="https://github.com/andrerfcsantos/subkit/releases">.msi installer</a> from the releases page.</p>
+            <button class="copy" data-copy="winget install AndreSantos.Subkit">Copy</button>
+          </div>
+        </div>
+        <div class="card">
+          <header><span class="os">macOS</span><span class="arch">arm64 · x64</span></header>
+          <div class="body">
+            <pre class="cmd">subkit_darwin_arm64.dmg</pre>
+            <p>Disk images and <code>.zip</code> archives on the <a href="https://github.com/andrerfcsantos/subkit/releases">releases page</a>.</p>
+            <button class="copy" data-copy="https://github.com/andrerfcsantos/subkit/releases/latest">Copy link</button>
+          </div>
+        </div>
+        <div class="card">
+          <header><span class="os">Linux</span><span class="arch">amd64 · arm64</span></header>
+          <div class="body">
+            <pre class="cmd">curl -sSL …/subkit_linux_amd64.tar.gz | tar xz</pre>
+            <p>Move the <code>subkit</code> binary anywhere on your <code>PATH</code>.</p>
+            <button class="copy" data-copy="curl -sSL https://github.com/andrerfcsantos/subkit/releases/latest/download/subkit_linux_amd64.tar.gz | tar xz">Copy</button>
+          </div>
+        </div>
+        <div class="card">
+          <header><span class="os">Go</span><span class="arch">1.26+</span></header>
+          <div class="body">
+            <pre class="cmd">go install github.com/andrerfcsantos/subkit-codex/cmd/subkit@latest</pre>
+            <p>Builds from source, everywhere Go runs.</p>
+            <button class="copy" data-copy="go install github.com/andrerfcsantos/subkit-codex/cmd/subkit@latest">Copy</button>
+          </div>
+        </div>
+      </div>
+
+      <p class="note" style="margin-top:24px"><b>Prerequisites:</b> <code>ffmpeg</code> on your <code>PATH</code> and a <code>DEEPGRAM_API_KEY</code> environment variable. Per-platform notes, verification and shell setup are in the <a href="install.html">install guide</a>.</p>
+    </section>
+
+    <!-- ═══ CLOSER ═════════════════════════════════════════ -->
+    <div class="closer">
+      <h2>Now go read<br>the flags.</h2>
+      <div class="acts">
+        <a class="btn" href="cli.html">CLI reference</a>
+        <a class="btn ghost" href="algorithms.html">Cue algorithms</a>
+      </div>
+    </div>
+
+  </div>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <span>MIT · © 2026 André Santos</span>
+    <span>
+      <a href="install.html">Install</a>
+      <a href="cli.html">CLI</a>
+      <a href="algorithms.html">Algorithms</a>
+      <a href="caching.html">Caching</a>
+      <a href="https://github.com/andrerfcsantos/subkit">GitHub</a>
+    </span>
+  </div>
+</footer>
+
+<script src="site.js"></script>
+<script>
+/* ── hero cinematics ───────────────────────────────────────────
+   A deterministic waveform, a timecode that ticks at 24fps, and
+   caption cards that hard-cut the way real subtitles do.        */
+(function () {
+  "use strict";
+
+  var BARS = 148, W = 1200, H = 78, SLOT = W / BARS;
+  var wave = document.getElementById("wave");
+  var svgns = "http://www.w3.org/2000/svg";
+  var bars = [];
+
+  // deterministic pseudo-random so the waveform is identical every load
+  function amp(i) {
+    var s = Math.sin(i * 0.9) * 0.5 + Math.sin(i * 0.31) * 0.32 + Math.sin(i * 2.7) * 0.18;
+    return 5 + Math.abs(s) * 60;
+  }
+  for (var i = 0; i < BARS; i++) {
+    var h = amp(i);
+    var r = document.createElementNS(svgns, "rect");
+    r.setAttribute("x", (i * SLOT).toFixed(2));
+    r.setAttribute("y", ((H - h) / 2).toFixed(2));
+    r.setAttribute("width", "3");
+    r.setAttribute("height", h.toFixed(2));
+    r.setAttribute("rx", "1.5");
+    wave.appendChild(r);
+    bars.push(r);
+  }
+
+  var cues = Array.prototype.slice.call(document.querySelectorAll("#cc [data-cue]"));
+  var tcEl = document.getElementById("tc");
+  var countEl = document.getElementById("cuecount");
+  var head = document.getElementById("playhead");
+  var reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+  var HOLD = 4000;              // ms each caption stays up
+  var START = 12 + 4 / 24;      // 00:00:12:04
+  var index = 0;
+  var t0 = performance.now();
+  var raf = null;
+
+  function timecode(seconds) {
+    var f = Math.floor((seconds % 1) * 24);
+    var s = Math.floor(seconds) % 60;
+    var m = Math.floor(seconds / 60) % 60;
+    var h = Math.floor(seconds / 3600);
+    return [h, m, s, f].map(function (n) { return String(n).padStart(2, "0"); }).join(":");
+  }
+
+  function show(next) {
+    cues[index].classList.remove("on");
+    index = next;
+    cues[index].classList.add("on");
+    countEl.textContent = "CUE " + String(index + 1).padStart(3, "0") + " / 614";
+  }
+
+  function tick(now) {
+    var elapsed = (now - t0) / 1000;
+    var progress = (elapsed * 1000 % HOLD) / HOLD;
+
+    tcEl.textContent = timecode(START + elapsed);
+    head.style.left = (progress * 100).toFixed(2) + "%";
+
+    var edge = Math.floor(progress * BARS);
+    for (var i = 0; i < BARS; i++) bars[i].classList.toggle("past", i < edge);
+
+    var want = Math.floor(elapsed * 1000 / HOLD) % cues.length;
+    if (want !== index) show(want);
+
+    raf = requestAnimationFrame(tick);
+  }
+
+  function start() {
+    if (raf) return;
+    t0 = performance.now();
+    raf = requestAnimationFrame(tick);
+  }
+  function stop() {
+    if (raf) cancelAnimationFrame(raf);
+    raf = null;
+  }
+
+  var timer = null;
+
+  function apply() {
+    stop();
+    if (timer) { window.clearInterval(timer); timer = null; }
+
+    if (reduced.matches) {
+      // still cycle the captions, just without the per-frame motion
+      tcEl.textContent = "00:00:12:04";
+      head.style.display = "none";
+      timer = window.setInterval(function () { show((index + 1) % cues.length); }, HOLD);
+      return;
+    }
+    head.style.display = "";
+    start();
+  }
+
+  // pause the loop while the tab is hidden
+  document.addEventListener("visibilitychange", function () {
+    if (reduced.matches) return;
+    if (document.hidden) stop(); else start();
+  });
+
+  reduced.addEventListener ? reduced.addEventListener("change", apply) : reduced.addListener(apply);
+  apply();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,223 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CLI reference — subkit</title>
+<meta name="description" content="Every subkit command and flag: subtitle, generate, extract-audio, transcribe, cues, render, cache, plus output specs and batch options.">
+<meta name="theme-color" content="#0b0b0d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%230b0b0d'/%3E%3Crect x='5' y='20' width='22' height='4' rx='1' fill='%23f5a524'/%3E%3Crect x='9' y='13' width='14' height='3' rx='1' fill='%23f2f0ec'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=Archivo+Black&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="rail l" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div class="rail r" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+
+<header class="topbar">
+  <div class="wrap">
+    <a class="logo" href="index.html">sub<span>kit</span></a>
+    <nav aria-label="Main">
+      <ul class="topnav">
+        <li><a href="install.html">Install</a></li>
+        <li><a href="cli.html" aria-current="page">CLI</a></li>
+        <li><a href="algorithms.html">Algorithms</a></li>
+        <li><a href="caching.html">Caching</a></li>
+        <li><a href="https://github.com/andrerfcsantos/subkit">GitHub ↗</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap doc">
+    <nav class="toc" aria-label="On this page">
+      <h2>On this page</h2>
+      <ul>
+        <li><a href="#commands">Commands</a></li>
+        <li><a href="#specs">Output specs</a></li>
+        <li><a href="#paths">Output paths</a></li>
+        <li><a href="#batch">Batch &amp; progress</a></li>
+        <li><a href="#audio">Audio flags</a></li>
+        <li><a href="#deepgram">Deepgram flags</a></li>
+        <li><a href="#subtitle">Subtitle flags</a></li>
+        <li><a href="#cacheflags">Cache flags</a></li>
+      </ul>
+    </nav>
+
+    <article class="doc-body">
+      <p class="eyebrow">Documentation</p>
+      <h1>CLI reference</h1>
+      <p class="lede">Every command takes one or more media files or globs. Flags that shape the pipeline are available on every command that reaches the stage they affect.</p>
+
+      <h2 id="commands">Commands</h2>
+      <div class="code">
+        <div class="code-head"><span class="fname">Overview</span></div>
+<pre><span class="prompt"></span>subkit subtitle      &lt;media-file&gt;...   <span class="t-cm"># whole pipeline → .srt / .vtt</span>
+<span class="prompt"></span>subkit generate      &lt;media-file&gt;...   <span class="t-cm"># whole pipeline → any outputs</span>
+<span class="prompt"></span>subkit extract-audio &lt;media-file&gt;...   <span class="t-cm"># stop after audio</span>
+<span class="prompt"></span>subkit transcribe    &lt;media-file&gt;...   <span class="t-cm"># stop after transcript</span>
+<span class="prompt"></span>subkit cues          &lt;media-file&gt;...   <span class="t-cm"># stop after cues</span>
+<span class="prompt"></span>subkit render        &lt;media-file&gt;...   <span class="t-cm"># render from cached artefacts</span>
+<span class="prompt"></span>subkit cache         path|list|clean
+<span class="prompt"></span>subkit version       [--verbose]</pre>
+      </div>
+
+      <table class="dl">
+        <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+        <tbody>
+          <tr><td>subtitle</td><td>Generate subtitle files. <code>--format srt</code> by default; repeat or comma-separate for <code>srt,vtt</code>.</td></tr>
+          <tr><td>generate</td><td>Generate one or more outputs of any kind. Driven entirely by <code>--output</code> specs; defaults to <code>subtitle:srt</code>.</td></tr>
+          <tr><td>extract-audio</td><td>Extract normalized audio artefacts. Needs <code>--output</code>, <code>--output-dir</code> or <code>--output-template</code> unless <code>--cache-audio</code> is set, because audio is otherwise run-local.</td></tr>
+          <tr><td>transcribe</td><td>Extract audio if needed, transcribe it, and cache the normalized transcript JSON.</td></tr>
+          <tr><td>cues</td><td>Build and cache subtitle cues from the transcript, without rendering a subtitle file.</td></tr>
+          <tr><td>render</td><td>Render outputs from cached or rebuilt artefacts. Same <code>--output</code> grammar as <code>generate</code>.</td></tr>
+          <tr><td>cache</td><td><code>path</code> prints the cache root, <code>list</code> prints size and top-level artefact groups, <code>clean</code> empties it.</td></tr>
+          <tr><td>version</td><td>Print the version; <code>--verbose</code> adds commit information.</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="specs">Output specs</h2>
+      <p><code>generate</code> and <code>render</code> take <code>--output</code> / <code>-o</code> specs shaped <b>kind:format</b>, repeated or comma-separated:</p>
+      <div class="code">
+        <div class="code-head"><span class="fname">bash</span><button class="copy">Copy</button></div>
+<pre><span class="prompt"></span>subkit generate movie.mp4 \
+  <span class="t-fl">--output</span> subtitle:srt \
+  <span class="t-fl">--output</span> subtitle:vtt \
+  <span class="t-fl">--output</span> script:txt \
+  <span class="t-fl">--output</span> words:json</pre>
+      </div>
+      <table class="dl">
+        <thead><tr><th>Spec</th><th>Produces</th></tr></thead>
+        <tbody>
+          <tr><td>subtitle:srt</td><td>SubRip cues. Speaker labels appear on their own line as <code>[speaker 0]</code>, only when the speaker changes.</td></tr>
+          <tr><td>subtitle:vtt</td><td>WebVTT cues. Speakers are inline voice spans: <code>&lt;v Speaker 0&gt;</code>.</td></tr>
+          <tr><td>script:txt</td><td>The transcript text as one plain-text file. <code>script:md</code> is also accepted.</td></tr>
+          <tr><td>words:json</td><td>The word array from the normalized transcript: index, text, punctuated, start, end, confidence, speaker, channel, language.</td></tr>
+        </tbody>
+      </table>
+      <p>Subtitle specs accept two extra attributes. <code>algorithm=</code> overrides the cue algorithm for that output alone, and <code>file=</code> sends it to an exact path:</p>
+      <div class="code">
+        <div class="code-head"><span class="fname">bash</span><button class="copy">Copy</button></div>
+<pre><span class="prompt"></span>subkit generate movie.mp4 \
+  <span class="t-fl">--output</span> subtitle:srt:algorithm=netflix \
+  <span class="t-fl">--output</span> subtitle:vtt:algorithm=deepgram \
+  <span class="t-fl">--output</span> script:txt:file=./out/notes.txt</pre>
+      </div>
+      <div class="note">Specs are validated before anything touches the filesystem, so a typo in one <code>--output</code> is reported on its own rather than half-way through a batch.</div>
+
+      <h2 id="paths">Output paths</h2>
+      <p>With no path flags, outputs land next to the input: <code>movie.srt</code>, <code>movie.script.txt</code>, <code>movie.words.json</code>.</p>
+      <table class="dl">
+        <thead><tr><th>Flag</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td>--output, -o</td><td>An exact path. Single input only — for <code>subtitle</code> it is the subtitle file, for <code>extract-audio</code> / <code>transcribe</code> / <code>cues</code> it is the copied artefact. (The old <code>--out</code> spelling still works but is deprecated.)</td></tr>
+          <tr><td>--output-dir</td><td>Write everything into this directory, keeping the derived file names.</td></tr>
+          <tr><td>--output-template</td><td>A path template. Tokens: <code>{dir}</code>, <code>{base}</code>, <code>{input_ext}</code>, <code>{kind}</code>, <code>{format}</code>.</td></tr>
+        </tbody>
+      </table>
+      <div class="code">
+        <div class="code-head"><span class="fname">bash</span><button class="copy">Copy</button></div>
+<pre><span class="prompt"></span>subkit generate <span class="t-st">"./season-1/*.mkv"</span> \
+  <span class="t-fl">--output</span> subtitle:srt <span class="t-fl">--output</span> words:json \
+  <span class="t-fl">--output-template</span> <span class="t-st">"./out/{base}.{kind}.{format}"</span></pre>
+      </div>
+
+      <h2 id="batch">Batch &amp; progress</h2>
+      <p>Every pipeline command accepts multiple files and glob patterns. Inputs run concurrently, and a failure on one file does not stop the rest — errors are collected and printed as a summary at the end.</p>
+      <table class="dl">
+        <thead><tr><th>Flag</th><th>Default</th></tr></thead>
+        <tbody>
+          <tr><td>--concurrency, <span class="short">-j</span></td><td><code>4</code> — maximum files processed at once.</td></tr>
+          <tr><td>--progress</td><td><code>auto</code> — an interactive Bubble Tea view for multi-file terminal runs, plain logs when output is redirected. Force with <code>tui</code>, <code>plain</code> or <code>off</code>.</td></tr>
+          <tr><td>--fail-fast</td><td><code>false</code> — cancel remaining queued work after the first failure.</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="audio">Audio flags</h2>
+      <p>Available on <code>extract-audio</code> and every command that runs it.</p>
+      <table class="dl">
+        <thead><tr><th>Flag</th><th>Default</th></tr></thead>
+        <tbody>
+          <tr><td>--audio-format</td><td><code>flac</code> — intermediate audio format.</td></tr>
+          <tr><td>--audio-stream</td><td><code>0</code> — zero-based input audio stream to extract.</td></tr>
+          <tr><td>--audio-channels</td><td><code>1</code> — output channel count.</td></tr>
+          <tr><td>--audio-sample-rate</td><td><code>0</code> — keep the ffmpeg default.</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="deepgram">Deepgram flags</h2>
+      <table class="dl">
+        <thead><tr><th>Flag</th><th>Default</th></tr></thead>
+        <tbody>
+          <tr><td>--provider</td><td><code>deepgram</code></td></tr>
+          <tr><td>--model</td><td><code>nova-3</code></td></tr>
+          <tr><td>--language</td><td><code>en-US</code> — a BCP-47 hint.</td></tr>
+          <tr><td>--punctuate</td><td><code>true</code></td></tr>
+          <tr><td>--paragraphs</td><td><code>true</code></td></tr>
+          <tr><td>--smart-format</td><td><code>true</code></td></tr>
+          <tr><td>--diarize</td><td><code>true</code> — speaker diarization.</td></tr>
+          <tr><td>--diarize-model</td><td>Deepgram diarization model version.</td></tr>
+          <tr><td>--utterances</td><td><code>true</code> — utterance segmentation.</td></tr>
+          <tr><td>--deepgram-endpoint</td><td>The listen endpoint to call.</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="subtitle">Subtitle flags</h2>
+      <p>Available on <code>subtitle</code>, <code>generate</code>, <code>cues</code> and <code>render</code>. Every numeric flag defaults to <code>0</code>, meaning <em>use the selected algorithm's own default</em> — so you only override what you actually care about. Full detail in <a href="algorithms.html">cue algorithms</a>.</p>
+      <table class="dl">
+        <thead><tr><th>Flag</th><th>Meaning</th></tr></thead>
+        <tbody>
+          <tr><td>--subtitle-algorithm</td><td><code>deepgram</code> (default) or <code>netflix</code>.</td></tr>
+          <tr><td>--subtitle-max-chars</td><td>Max characters per line.</td></tr>
+          <tr><td>--subtitle-max-lines</td><td>Max lines per cue.</td></tr>
+          <tr><td>--subtitle-max-words</td><td>Max words per cue — the <code>deepgram</code> algorithm's chunk size.</td></tr>
+          <tr><td>--subtitle-min-duration</td><td>Minimum cue duration, in seconds.</td></tr>
+          <tr><td>--subtitle-max-duration</td><td>Maximum cue duration, in seconds.</td></tr>
+          <tr><td>--subtitle-max-gap</td><td>Pause length that forces a cue boundary.</td></tr>
+          <tr><td>--subtitle-reading-speed</td><td>Characters per second — <code>netflix</code> only.</td></tr>
+          <tr><td>--subtitle-prefer-segments</td><td><code>true</code> — prefer provider utterance segments when cueing.</td></tr>
+          <tr><td>--format, <span class="short">-f</span></td><td><code>srt</code> — <code>subtitle</code> command only; repeat or comma-separate <code>srt,vtt</code>.</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="cacheflags">Cache flags</h2>
+      <p>These are persistent flags: they work on every command. See <a href="caching.html">caching</a> for what goes into a key.</p>
+      <table class="dl">
+        <thead><tr><th>Flag</th><th>Effect</th></tr></thead>
+        <tbody>
+          <tr><td>--cache-dir</td><td>Use a different cache directory instead of the OS default.</td></tr>
+          <tr><td>--no-cache</td><td>Neither read nor write the persistent cache.</td></tr>
+          <tr><td>--refresh</td><td>Ignore cache reads and rebuild every artefact.</td></tr>
+          <tr><td>--rerun</td><td>Rerun selected steps: <code>audio</code>, <code>transcribe</code>, <code>cues</code>, <code>render</code>, or <code>all</code>.</td></tr>
+          <tr><td>--cache-audio</td><td>Read and write persistent normalized audio artefacts instead of run-local ones.</td></tr>
+        </tbody>
+      </table>
+
+      <nav class="pagenav" aria-label="Pagination">
+        <a href="install.html">← Install</a>
+        <a href="algorithms.html">Cue algorithms →</a>
+      </nav>
+    </article>
+  </div>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <span>MIT · © 2026 André Santos</span>
+    <span>
+      <a href="install.html">Install</a>
+      <a href="cli.html">CLI</a>
+      <a href="algorithms.html">Algorithms</a>
+      <a href="caching.html">Caching</a>
+      <a href="https://github.com/andrerfcsantos/subkit">GitHub</a>
+    </span>
+  </div>
+</footer>
+
+<script src="site.js"></script>
+</body>
+</html>

@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cue algorithms — subkit</title>
+<meta name="description" content="How subkit turns words into cues: the deepgram algorithm's fixed-size chunks, and the netflix algorithm's Timed Text Style Guide compliance.">
+<meta name="theme-color" content="#0b0b0d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%230b0b0d'/%3E%3Crect x='5' y='20' width='22' height='4' rx='1' fill='%23f5a524'/%3E%3Crect x='9' y='13' width='14' height='3' rx='1' fill='%23f2f0ec'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;500;600;700;800&family=Archivo+Black&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="site.css">
+<style>
+.versus { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; margin: 0 0 24px; }
+.algo { border: 1px solid var(--line); border-radius: var(--r); background: var(--panel); overflow: hidden; }
+.algo.pick { border-color: var(--amber); }
+.algo > header {
+  padding: 15px 18px 13px; border-bottom: 1px solid var(--line);
+  font-family: var(--mono); font-size: 13.5px; font-weight: 600; color: var(--white);
+}
+.algo.pick > header { color: var(--amber); }
+.algo pre { background: var(--sunk); margin: 0; padding: 16px 18px; font-size: 12.5px; line-height: 1.8; overflow-x: auto; }
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="rail l" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+<div class="rail r" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+
+<header class="topbar">
+  <div class="wrap">
+    <a class="logo" href="index.html">sub<span>kit</span></a>
+    <nav aria-label="Main">
+      <ul class="topnav">
+        <li><a href="install.html">Install</a></li>
+        <li><a href="cli.html">CLI</a></li>
+        <li><a href="algorithms.html" aria-current="page">Algorithms</a></li>
+        <li><a href="caching.html">Caching</a></li>
+        <li><a href="https://github.com/andrerfcsantos/subkit">GitHub ↗</a></li>
+      </ul>
+    </nav>
+  </div>
+</header>
+
+<main id="main">
+  <div class="wrap doc">
+    <nav class="toc" aria-label="On this page">
+      <h2>On this page</h2>
+      <ul>
+        <li><a href="#choosing">Choosing one</a></li>
+        <li><a href="#deepgram">deepgram</a></li>
+        <li><a href="#netflix">netflix</a></li>
+        <li><a href="#segmentation">Segmentation</a></li>
+        <li><a href="#linebreaks">Line breaks</a></li>
+        <li><a href="#overrides">Overrides</a></li>
+        <li><a href="#scope">Out of scope</a></li>
+      </ul>
+    </nav>
+
+    <article class="doc-body">
+      <p class="eyebrow">Documentation</p>
+      <h1>Cue algorithms</h1>
+      <p class="lede">Transcription hands back words and timestamps. Deciding where a cue begins, where its line breaks, and how long it stays on screen is a separate problem — and the one that decides whether subtitles are readable. subkit ships two answers.</p>
+
+      <h2 id="choosing">Choosing one</h2>
+      <p>Select with <code>--subtitle-algorithm deepgram|netflix</code> on <code>subtitle</code>, <code>generate</code>, <code>cues</code> and <code>render</code>. Here is the same audio, same transcript, both ways:</p>
+
+      <div class="versus">
+        <div class="algo">
+          <header>--subtitle-algorithm deepgram</header>
+<pre><span class="t-ky">1</span>
+<span class="t-tc">00:00:12,040 --&gt; 00:00:14,180</span>
+<span class="t-sp">[speaker 0]</span>
+Nobody tells you that the hard part of
+
+<span class="t-ky">2</span>
+<span class="t-tc">00:00:14,180 --&gt; 00:00:17,640</span>
+subtitling isn't the words. It's deciding where to
+
+<span class="t-ky">3</span>
+<span class="t-tc">00:00:17,640 --&gt; 00:00:18,880</span>
+cut them.</pre>
+        </div>
+        <div class="algo pick">
+          <header>--subtitle-algorithm netflix</header>
+<pre><span class="t-ky">1</span>
+<span class="t-tc">00:00:12,040 --&gt; 00:00:15,900</span>
+Nobody tells you that the hard part
+of subtitling isn't the words.
+
+<span class="t-ky">2</span>
+<span class="t-tc">00:00:16,400 --&gt; 00:00:18,880</span>
+It's deciding where to cut them.</pre>
+        </div>
+      </div>
+
+      <table class="dl">
+        <thead><tr><th>Pick</th><th>When</th></tr></thead>
+        <tbody>
+          <tr><td>deepgram</td><td>You want cues that mirror the provider's own captioning output exactly, keep speaker labels, and never invent timing. Good for review, search and diffing against Deepgram's captions.</td></tr>
+          <tr><td>netflix</td><td>Anyone is going to <em>read</em> these. Reading speed, line length and event duration are constrained, and events are cut on sentence boundaries.</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="deepgram">deepgram</h2>
+      <p>The default. A port of <a href="https://github.com/andrerfcsantos/deepgram-go-captions">deepgram-go-captions</a>, kept faithful to it:</p>
+      <ul>
+        <li>Utterances — or the flat word list, when utterances are off — are chunked into fixed-size groups of <b>8 words</b> (<code>--subtitle-max-words</code>).</li>
+        <li>On the flat word path, cues also split on <b>speaker changes</b> when diarization is on.</li>
+        <li>Cue timing is exactly the first word's start to the last word's end. Nothing is padded, extended or rounded.</li>
+        <li>Speaker labels are emitted when the speaker changes between cues — <code>[speaker 0]</code> on its own line in SRT, <code>&lt;v Speaker 0&gt;</code> inline in WebVTT.</li>
+      </ul>
+      <div class="note">Fixed-size chunking is why the example above breaks after <em>“the hard part of”</em>. It is mechanically correct and it matches the reference implementation; it is not trying to be readable.</div>
+
+      <h2 id="netflix">netflix</h2>
+      <p>Follows the Netflix Timed Text Style Guide — the general requirements, the subtitle timing guidelines and the subtitle template guides:</p>
+      <table class="dl">
+        <thead><tr><th>Rule</th><th>Value</th></tr></thead>
+        <tbody>
+          <tr><td>Max chars per line</td><td><code>42</code>, for Latin scripts</td></tr>
+          <tr><td>Max lines</td><td><code>2</code>, favouring bottom-heavy splits</td></tr>
+          <tr><td>Min duration</td><td><code>5⁄6</code> second per event</td></tr>
+          <tr><td>Max duration</td><td><code>7</code> seconds per event</td></tr>
+          <tr><td>Reading speed</td><td><code>17</code> characters per second (adult templates)</td></tr>
+          <tr><td>Event gaps</td><td>at least 2 frames at 24fps; gaps under <code>0.5s</code> are closed to 2 frames</td></tr>
+          <tr><td>Out-times</td><td>extended roughly <code>0.5s</code> past the audio when the next event allows</td></tr>
+          <tr><td>Speaker labels</td><td>none — the style guide identifies speakers with dialogue punctuation, not labels</td></tr>
+        </tbody>
+      </table>
+
+      <h2 id="segmentation">Segmentation</h2>
+      <p>Events are segmented <b>sentence-first</b>:</p>
+      <ul>
+        <li>A cue never spans a <b>speaker change</b>, or a silence longer than <code>--subtitle-max-gap</code> (default 1 second).</li>
+        <li>Whole sentences are packed into an event while they still fit the character, line and duration budget.</li>
+        <li>A sentence too large for one event is split at the <b>best linguistic break point</b>: after punctuation, before conjunctions and prepositions, and never immediately after an article.</li>
+      </ul>
+      <p>That is the difference visible in the comparison above — the netflix column cuts between two sentences, not between <em>“part”</em> and <em>“of”</em>.</p>
+
+      <h2 id="linebreaks">Line breaks</h2>
+      <p>Breaks <em>inside</em> a cue use the same scoring as segmentation, with function-word lists for <b>English</b> and <b>Portuguese</b>. Other languages fall back to punctuation and line balance, which is weaker but never wrong in a way that changes meaning.</p>
+      <div class="code">
+        <div class="code-head"><span class="fname">bash</span><button class="copy">Copy</button></div>
+<pre><span class="prompt"></span>subkit subtitle movie.mp4 <span class="t-fl">--subtitle-algorithm</span> netflix <span class="t-fl">--language</span> pt-PT</pre>
+      </div>
+
+      <h2 id="overrides">Overrides</h2>
+      <p>Every numeric subtitle flag defaults to <code>0</code>, which means <em>use the selected algorithm's own default</em>. Set only what you want to change:</p>
+      <div class="code">
+        <div class="code-head"><span class="fname">bash</span><button class="copy">Copy</button></div>
+<pre><span class="t-cm"># netflix rules, but a slower reading speed and shorter lines</span>
+<span class="prompt"></span>subkit subtitle movie.mp4 \
+  <span class="t-fl">--subtitle-algorithm</span> netflix \
+  <span class="t-fl">--subtitle-reading-speed</span> <span class="t-nu">13</span> \
+  <span class="t-fl">--subtitle-max-chars</span> <span class="t-nu">37</span></pre>
+      </div>
+      <p>On <code>generate</code> and <code>render</code>, individual subtitle outputs can pick their own algorithm — useful when you want a readable SRT for viewers and a faithful VTT for tooling in the same run:</p>
+      <div class="code">
+        <div class="code-head"><span class="fname">bash</span><button class="copy">Copy</button></div>
+<pre><span class="prompt"></span>subkit generate movie.mp4 \
+  <span class="t-fl">--output</span> subtitle:srt:algorithm=netflix \
+  <span class="t-fl">--output</span> subtitle:vtt:algorithm=deepgram</pre>
+      </div>
+      <div class="note">Changing a subtitle flag only invalidates the cue and render stages. The transcription is reused, so re-cutting cues costs no provider call — see <a href="caching.html">caching</a>.</div>
+
+      <h2 id="scope">Out of scope</h2>
+      <p>Frame-based rules assume <b>24fps</b>. Shot-change alignment is deliberately out of scope: cue generation works from the transcript and never inspects video frames, so it cannot know where a cut lands. If you need cues snapped to shot changes, that is a step after subkit, not inside it.</p>
+
+      <nav class="pagenav" aria-label="Pagination">
+        <a href="cli.html">← CLI reference</a>
+        <a href="caching.html">Caching →</a>
+      </nav>
+    </article>
+  </div>
+</main>
+
+<footer class="site">
+  <div class="wrap">
+    <span>MIT · © 2026 André Santos</span>
+    <span>
+      <a href="install.html">Install</a>
+      <a href="cli.html">CLI</a>
+      <a href="algorithms.html">Algorithms</a>
+      <a href="caching.html">Caching</a>
+      <a href="https://github.com/andrerfcsantos/subkit">GitHub</a>
+    </span>
+  </div>
+</footer>
+
+<script src="site.js"></script>
+</body>
+</html>
