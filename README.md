@@ -88,6 +88,8 @@ subkit generate "./data/*.mp4" --output subtitle:srt --output words:json --outpu
 
 Progress defaults to an interactive Bubble Tea view for multi-file terminal runs and plain logs when output is redirected. Override with `--progress auto|tui|plain|off`. Batch runs continue after per-file failures and print an error summary at the end; use `--fail-fast` to cancel remaining queued work after the first failure.
 
+Batches start the longest files first (longest processing time first), so a two-hour file never starts last and leaves every other worker idle waiting on it. Length comes from the container metadata, falling back to file size when a duration cannot be read; the measuring pass is skipped whenever the order cannot change the total time, such as when every file gets a worker of its own. Pass `--schedule input` to process files in the order given instead. Results are always printed in input order, whichever schedule is used.
+
 For `extract-audio`, `transcribe`, and `cues`, `--output` is a single-input exact path. Use `--output-dir` or `--output-template` for batch copies.
 
 ## Defaults

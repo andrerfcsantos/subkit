@@ -57,7 +57,7 @@ func TestRunVideoChecksHonorsConcurrency(t *testing.T) {
 		return media.VideoCheckResult{Path: path, Status: media.VideoStatusLikelyOK, Reason: "sampled"}, nil
 	}
 
-	flags := checkVideoFlags{Options: media.DefaultVideoCheckOptions(), Concurrency: 2, Progress: batch.ProgressOff}
+	flags := checkVideoFlags{Options: media.DefaultVideoCheckOptions(), Concurrency: 2, Progress: batch.ProgressOff, Schedule: batch.ScheduleInput}
 	inputs := []string{"a.mp4", "b.mp4", "c.mp4", "d.mp4", "e.mp4"}
 	if err := runVideoChecksWithChecker(context.Background(), &bytes.Buffer{}, flags, inputs, checker); err != nil {
 		t.Fatal(err)
@@ -81,7 +81,7 @@ func TestRunVideoChecksRetriesTimeoutsSerially(t *testing.T) {
 		return media.VideoCheckResult{Path: path, Status: media.VideoStatusLikelyOK, Reason: "sampled"}, nil
 	}
 
-	flags := checkVideoFlags{Options: media.DefaultVideoCheckOptions(), Concurrency: 1, Progress: batch.ProgressOff, RetryTimeouts: true}
+	flags := checkVideoFlags{Options: media.DefaultVideoCheckOptions(), Concurrency: 1, Progress: batch.ProgressOff, Schedule: batch.ScheduleInput, RetryTimeouts: true}
 	var out bytes.Buffer
 	if err := runVideoChecksWithChecker(context.Background(), &out, flags, []string{"a.mp4"}, checker); err != nil {
 		t.Fatal(err)
@@ -102,7 +102,7 @@ func TestRunVideoChecksSuppressesSuccessAndPrintsWarningsByDefault(t *testing.T)
 		return media.VideoCheckResult{Path: path, Status: media.VideoStatusLikelyOK, Reason: "sampled"}, nil
 	}
 
-	flags := checkVideoFlags{Options: media.DefaultVideoCheckOptions(), Concurrency: 2, Progress: batch.ProgressOff}
+	flags := checkVideoFlags{Options: media.DefaultVideoCheckOptions(), Concurrency: 2, Progress: batch.ProgressOff, Schedule: batch.ScheduleInput}
 	var out bytes.Buffer
 	if err := runVideoChecksWithChecker(context.Background(), &out, flags, []string{"ok.mp4", "warning.mp4"}, checker); err != nil {
 		t.Fatal(err)

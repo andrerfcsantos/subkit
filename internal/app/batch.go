@@ -10,6 +10,7 @@ import (
 
 	"github.com/andrerfcsantos/subkit-codex/internal/batch"
 	"github.com/andrerfcsantos/subkit-codex/internal/cache"
+	"github.com/andrerfcsantos/subkit-codex/internal/media"
 	"github.com/andrerfcsantos/subkit-codex/internal/naming"
 	"github.com/andrerfcsantos/subkit-codex/internal/pipeline"
 	"github.com/andrerfcsantos/subkit-codex/internal/subtitle"
@@ -19,6 +20,7 @@ import (
 type batchFlags struct {
 	Concurrency    int
 	Progress       string
+	Schedule       string
 	OutputTemplate string
 	FailFast       bool
 }
@@ -103,6 +105,7 @@ func summarizeOutputs(outputs []outputResult) (detail string, cached bool) {
 func addBatchFlags(cmd *cobra.Command, flags *batchFlags) {
 	cmd.Flags().IntVarP(&flags.Concurrency, "concurrency", "j", batch.DefaultConcurrency, "maximum number of files to process at once")
 	cmd.Flags().StringVar(&flags.Progress, "progress", batch.ProgressAuto, "progress display: auto, tui, plain, or off")
+	cmd.Flags().StringVar(&flags.Schedule, "schedule", batch.ScheduleLPT, "batch order: lpt (longest files first) or input")
 	cmd.Flags().StringVar(&flags.OutputTemplate, "output-template", "", "output path template with tokens like {dir}, {base}, {kind}, and {format}")
 	cmd.Flags().BoolVar(&flags.FailFast, "fail-fast", false, "cancel remaining batch work after the first file failure")
 }
@@ -266,6 +269,10 @@ func runBatchWithProcessor(ctx context.Context, out io.Writer, opts pipeline.Opt
 	if !batch.ValidProgressMode(flags.Progress) {
 		return fmt.Errorf("--progress must be one of auto, tui, plain, or off")
 	}
+	flags.Schedule = batch.NormalizeScheduleMode(flags.Schedule)
+	if !batch.ValidScheduleMode(flags.Schedule) {
+		return fmt.Errorf("--schedule must be one of lpt or input")
+	}
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -288,6 +295,10 @@ func runBatchWithProcessor(ctx context.Context, out io.Writer, opts pipeline.Opt
 		reporter.Report(batch.Event{Input: job.Input, Stage: pipeline.StageQueued, Message: "queued"})
 	}
 
+	// Measured after the reporter is up so the queued list is already on screen
+	// while the inputs are being sized.
+	runOptions := scheduleOptions(ctx, flags.Schedule, "", inputs, flags.Concurrency)
+
 	results, completed := batch.Run(ctx, jobs, flags.Concurrency, func(ctx context.Context, job batchJob) fileResult {
 		jobReporter := pipeline.ReporterFunc(func(event pipeline.Event) {
 			reporter.Report(batch.Event{Input: job.Input, Stage: event.Stage, Message: event.Message})
@@ -303,7 +314,7 @@ func runBatchWithProcessor(ctx context.Context, out io.Writer, opts pipeline.Opt
 		detail, cached := summarizeOutputs(outputs)
 		reporter.Report(batch.Event{Input: job.Input, Stage: pipeline.StageDone, Detail: detail, Cached: cached})
 		return fileResult{Input: job.Input, Outputs: outputs}
-	})
+	}, runOptions...)
 
 	closeReporter()
 
@@ -326,6 +337,20 @@ func runBatchWithProcessor(ctx context.Context, out io.Writer, opts pipeline.Opt
 		return batchError{Failures: failures}
 	}
 	return ctx.Err()
+}
+
+// scheduleOptions builds the dispatch order for a batch. Sizing the inputs
+// costs an ffprobe call each, so it only happens for the longest-processing-time
+// order and only when the order can still change how long the batch takes.
+func scheduleOptions(ctx context.Context, mode string, ffprobePath string, inputs []string, concurrency int) []batch.RunOption {
+	if mode != batch.ScheduleLPT || !batch.OrderMatters(len(inputs), concurrency) {
+		return nil
+	}
+	weights := media.EstimateWeights(ctx, ffprobePath, inputs, concurrency)
+	if len(weights) == 0 {
+		return nil
+	}
+	return []batch.RunOption{batch.WithOrder(batch.LPTOrder(weights))}
 }
 
 func processBatchJob(ctx context.Context, job batchJob, opts pipeline.Options, reporter pipeline.Reporter) ([]outputResult, error) {

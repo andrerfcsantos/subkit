@@ -65,11 +65,29 @@ type Reporter interface {
 	Close()
 }
 
+// RunOption customizes how Run dispatches jobs.
+type RunOption func(*runConfig)
+
+type runConfig struct {
+	order []int
+}
+
+// WithOrder sets the order in which jobs are handed to workers. The values are
+// indices into jobs and must be a permutation of them; anything else is ignored
+// and Run falls back to input order, so a bad size estimate can never break a
+// batch. Results are unaffected either way: Run always returns them in input
+// order.
+func WithOrder(order []int) RunOption {
+	return func(config *runConfig) {
+		config.order = order
+	}
+}
+
 // Run processes jobs with at most workers concurrent goroutines, calling fn
 // for each job and collecting the results in input order. Jobs that have not
 // started when ctx is cancelled are skipped; completed[i] reports whether
 // jobs[i] actually ran.
-func Run[J any, R any](ctx context.Context, jobs []J, workers int, fn func(context.Context, J) R) (results []R, completed []bool) {
+func Run[J any, R any](ctx context.Context, jobs []J, workers int, fn func(context.Context, J) R, opts ...RunOption) (results []R, completed []bool) {
 	results = make([]R, len(jobs))
 	completed = make([]bool, len(jobs))
 	if len(jobs) == 0 || workers < 1 {
@@ -78,6 +96,12 @@ func Run[J any, R any](ctx context.Context, jobs []J, workers int, fn func(conte
 	if workers > len(jobs) {
 		workers = len(jobs)
 	}
+
+	var config runConfig
+	for _, opt := range opts {
+		opt(&config)
+	}
+	order := dispatchOrder(config.order, len(jobs))
 
 	indexes := make(chan int)
 	var wg sync.WaitGroup
@@ -97,7 +121,7 @@ func Run[J any, R any](ctx context.Context, jobs []J, workers int, fn func(conte
 
 	go func() {
 		defer close(indexes)
-		for index := range jobs {
+		for _, index := range order {
 			select {
 			case <-ctx.Done():
 				return
@@ -108,6 +132,32 @@ func Run[J any, R any](ctx context.Context, jobs []J, workers int, fn func(conte
 
 	wg.Wait()
 	return results, completed
+}
+
+// dispatchOrder validates a requested order, falling back to input order when
+// it is not a permutation of the job indices.
+func dispatchOrder(order []int, jobs int) []int {
+	if !validOrder(order, jobs) {
+		order = make([]int, jobs)
+		for i := range order {
+			order[i] = i
+		}
+	}
+	return order
+}
+
+func validOrder(order []int, jobs int) bool {
+	if len(order) != jobs {
+		return false
+	}
+	seen := make([]bool, jobs)
+	for _, index := range order {
+		if index < 0 || index >= jobs || seen[index] {
+			return false
+		}
+		seen[index] = true
+	}
+	return true
 }
 
 // NewReporter picks a reporter for the requested progress mode: an interactive

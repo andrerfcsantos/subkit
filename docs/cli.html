@@ -133,6 +133,7 @@
         <tbody>
           <tr><td>--concurrency, <span class="short">-j</span></td><td><code>4</code> — maximum files processed at once.</td></tr>
           <tr><td>--progress</td><td><code>auto</code> — an interactive Bubble Tea view for multi-file terminal runs, plain logs when output is redirected. Force with <code>tui</code>, <code>plain</code> or <code>off</code>.</td></tr>
+          <tr><td>--schedule</td><td><code>lpt</code> — start the longest files first so workers do not sit idle waiting on one long file at the end. Use <code>input</code> to process files in the order given.</td></tr>
           <tr><td>--fail-fast</td><td><code>false</code> — cancel remaining queued work after the first failure.</td></tr>
         </tbody>
       </table>

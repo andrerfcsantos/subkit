@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -236,6 +237,7 @@ func TestRunBatchHonorsDefaultAndCustomConcurrency(t *testing.T) {
 			err := runBatchWithProcessor(context.Background(), &out, pipeline.DefaultOptions(), batchFlags{
 				Concurrency: tt.concurrency,
 				Progress:    batch.ProgressOff,
+				Schedule:    batch.ScheduleInput,
 			}, jobs, process)
 			if err != nil {
 				t.Fatal(err)
@@ -262,6 +264,7 @@ func TestRunBatchAggregatesFailuresAndContinues(t *testing.T) {
 	err := runBatchWithProcessor(context.Background(), &out, pipeline.DefaultOptions(), batchFlags{
 		Concurrency: 2,
 		Progress:    batch.ProgressOff,
+		Schedule:    batch.ScheduleInput,
 	}, jobs, process)
 	if err == nil {
 		t.Fatal("expected batch error")
@@ -275,6 +278,95 @@ func TestRunBatchAggregatesFailuresAndContinues(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "errors:") || !strings.Contains(out.String(), "bad.mp4: decode failed") {
 		t.Fatalf("missing failure summary: %q", out.String())
+	}
+}
+
+func TestScheduleOptionsSkipsMeasuringWhenOrderCannotHelp(t *testing.T) {
+	inputs := []string{"a.mp4", "b.mp4", "c.mp4", "d.mp4"}
+	tests := []struct {
+		name        string
+		mode        string
+		inputs      []string
+		concurrency int
+	}{
+		{name: "input order requested", mode: batch.ScheduleInput, inputs: inputs, concurrency: 2},
+		{name: "single input", mode: batch.ScheduleLPT, inputs: inputs[:1], concurrency: 4},
+		{name: "single worker", mode: batch.ScheduleLPT, inputs: inputs, concurrency: 1},
+		{name: "a worker per input", mode: batch.ScheduleLPT, inputs: inputs, concurrency: 4},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := scheduleOptions(context.Background(), tt.mode, "", tt.inputs, tt.concurrency); got != nil {
+				t.Fatalf("scheduleOptions returned %d options, want none", len(got))
+			}
+		})
+	}
+}
+
+// TestRunBatchSchedulesLongestFirst covers the wiring rather than the estimate:
+// the inputs are not real media, so every duration probe fails and the schedule
+// falls back to file size. Size ordering is deterministic whether or not an
+// ffprobe binary is installed on the machine running the tests.
+func TestRunBatchSchedulesLongestFirst(t *testing.T) {
+	dir := t.TempDir()
+	sizes := map[string]int{"small.mp4": 16, "largest.mp4": 4096, "medium.mp4": 512}
+	var jobs []batchJob
+	for _, name := range []string{"small.mp4", "largest.mp4", "medium.mp4"} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, make([]byte, sizes[name]), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		jobs = append(jobs, batchJob{Input: path})
+	}
+
+	// Jobs block until released, so the two workers are provably saturated by
+	// the first two files before the third is handed out. Without the gate the
+	// jobs would finish instantly and every interleaving would be possible.
+	started := make(chan string, len(jobs))
+	release := make(chan struct{})
+	process := func(ctx context.Context, job batchJob, opts pipeline.Options, reporter pipeline.Reporter) ([]outputResult, error) {
+		started <- filepath.Base(job.Input)
+		<-release
+		return []outputResult{{Path: job.Input + ".srt", Copied: true}}, nil
+	}
+
+	var out bytes.Buffer
+	done := make(chan error, 1)
+	go func() {
+		// One more job than workers, so the order still decides who waits.
+		done <- runBatchWithProcessor(context.Background(), &out, pipeline.DefaultOptions(), batchFlags{
+			Concurrency: 2,
+			Progress:    batch.ProgressOff,
+			Schedule:    batch.ScheduleLPT,
+		}, jobs, process)
+	}()
+
+	// The two largest files claim the workers, in whichever order the two of
+	// them happen to report it.
+	first, second := <-started, <-started
+	claimed := []string{first, second}
+	if !slices.Contains(claimed, "largest.mp4") || !slices.Contains(claimed, "medium.mp4") {
+		t.Fatalf("first two dispatched = %v, want the two largest files", claimed)
+	}
+
+	close(release)
+	if last := <-started; last != "small.mp4" {
+		t.Fatalf("last dispatched = %q, want small.mp4", last)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+
+	// Results stay in input order no matter how the work was scheduled.
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != len(jobs) {
+		t.Fatalf("output = %q, want one line per job", out.String())
+	}
+	for i, name := range []string{"small.mp4", "largest.mp4", "medium.mp4"} {
+		if !strings.Contains(lines[i], name) {
+			t.Fatalf("line %d = %q, want %s in input order", i, lines[i], name)
+		}
 	}
 }
 

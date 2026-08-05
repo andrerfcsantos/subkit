@@ -36,6 +36,7 @@ type checkVideoFlags struct {
 	CSVReport      string
 	Concurrency    int
 	Progress       string
+	Schedule       string
 	ShowOK         bool
 	RetryTimeouts  bool
 	NoLocate       bool
@@ -80,6 +81,7 @@ func Command() *cobra.Command {
 		Extensions:     defaultVideoExtensions,
 		Concurrency:    batch.DefaultConcurrency,
 		Progress:       batch.ProgressAuto,
+		Schedule:       batch.ScheduleLPT,
 		RetryTimeouts:  true,
 		Timeout:        defaults.Timeout.Seconds(),
 		FullTimeout:    defaults.FullTimeout.Seconds(),
@@ -116,6 +118,7 @@ func Command() *cobra.Command {
 	cmd.Flags().IntVar(&flags.Concurrency, "jobs", flags.Concurrency, "alias for --concurrency")
 	_ = cmd.Flags().MarkHidden("jobs")
 	cmd.Flags().StringVar(&flags.Progress, "progress", flags.Progress, "progress display: auto, tui, plain, or off")
+	cmd.Flags().StringVar(&flags.Schedule, "schedule", flags.Schedule, "batch order: lpt (longest videos first) or input")
 	cmd.Flags().BoolVar(&flags.ShowOK, "show-ok", false, "print successful per-file results in addition to problems and warnings")
 	cmd.Flags().BoolVar(&flags.RetryTimeouts, "retry-timeouts", flags.RetryTimeouts, "retry timed-out videos serially after the first pass")
 	cmd.Flags().Float64Var(&flags.Timeout, "timeout", flags.Timeout, "seconds allowed for each quick probe")
@@ -147,6 +150,10 @@ func prepareCheckVideoFlags(flags *checkVideoFlags) error {
 	flags.Progress = batch.NormalizeProgressMode(flags.Progress)
 	if !batch.ValidProgressMode(flags.Progress) {
 		return fmt.Errorf("--progress must be one of auto, tui, plain, or off")
+	}
+	flags.Schedule = batch.NormalizeScheduleMode(flags.Schedule)
+	if !batch.ValidScheduleMode(flags.Schedule) {
+		return fmt.Errorf("--schedule must be one of lpt or input")
 	}
 	if flags.Timeout <= 0 || flags.FullTimeout <= 0 || flags.AnalyzeSeconds <= 0 {
 		return fmt.Errorf("timeouts and --analyze-seconds must be greater than 0")
@@ -385,13 +392,24 @@ func runVideoChecksWithChecker(ctx context.Context, out io.Writer, flags checkVi
 		}
 	}
 
+	// Decode time tracks running length closely, so scanning the longest videos
+	// first is what keeps workers from idling at the end of a large batch. The
+	// inputs are sized after the reporter is up so the queued list is already on
+	// screen while ffprobe runs.
+	var runOptions []batch.RunOption
+	if flags.Schedule == batch.ScheduleLPT && batch.OrderMatters(len(inputs), flags.Concurrency) {
+		if weights := media.EstimateWeights(ctx, flags.Options.FFprobePath, inputs, flags.Concurrency); len(weights) > 0 {
+			runOptions = append(runOptions, batch.WithOrder(batch.LPTOrder(weights)))
+		}
+	}
+
 	outcomes, completed := batch.Run(ctx, inputs, flags.Concurrency, func(ctx context.Context, input string) videoOutcome {
 		result, err := check(ctx, input, flags.Options, func(event media.VideoCheckEvent) {
 			reporter.Report(batch.Event{Input: input, Stage: pipeline.Stage(event.Stage), Message: event.Message})
 		})
 		reportOutcome(input, result, err)
 		return videoOutcome{result: result, err: err}
-	})
+	}, runOptions...)
 
 	results := make([]media.VideoCheckResult, len(inputs))
 	for i, outcome := range outcomes {
