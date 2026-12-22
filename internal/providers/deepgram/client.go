@@ -9,11 +9,16 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/andrerfcsantos/subkit-codex/internal/transcript"
 )
+
+// DefaultDiarizeModel tracks Deepgram's newest generally available batch
+// diarizer. The older diarize=true parameter is deprecated and pinned to v1.
+const DefaultDiarizeModel = "latest"
 
 const DefaultEndpoint = "https://api.deepgram.com/v1/listen"
 
@@ -29,20 +34,107 @@ type Options struct {
 	Utterances    bool   `json:"utterances"`
 	Endpoint      string `json:"endpoint,omitempty"`
 	APIKeyEnvName string `json:"api_key_env_name,omitempty"`
+
+	// These are omitted from JSON when unset so that transcripts cached before
+	// they existed keep the same cache key.
+	DetectLanguage  bool     `json:"detect_language,omitempty"`
+	LanguageHints   []string `json:"language_hints,omitempty"`
+	Keyterms        []string `json:"keyterms,omitempty"`
+	UtteranceSplit  float64  `json:"utterance_split,omitempty"`
+	FillerWords     bool     `json:"filler_words,omitempty"`
+	Numerals        bool     `json:"numerals,omitempty"`
+	Measurements    bool     `json:"measurements,omitempty"`
+	ProfanityFilter bool     `json:"profanity_filter,omitempty"`
+	Redact          []string `json:"redact,omitempty"`
+	Replace         []string `json:"replace,omitempty"`
+	MIPOptOut       bool     `json:"mip_opt_out,omitempty"`
 }
 
 func DefaultOptions() Options {
 	return Options{
 		Provider:      "deepgram",
-		Model:         "nova-2-video",
+		Model:         "nova-3",
 		Punctuate:     true,
 		Paragraphs:    true,
 		SmartFormat:   true,
 		Language:      "en-US",
 		Diarize:       true,
+		DiarizeModel:  DefaultDiarizeModel,
 		Utterances:    true,
 		Endpoint:      DefaultEndpoint,
 		APIKeyEnvName: "DEEPGRAM_API_KEY",
+	}
+}
+
+// Normalized clears options that have no effect given the others, so that
+// equivalent requests share a cache key.
+func (o Options) Normalized() Options {
+	if !o.Diarize {
+		o.DiarizeModel = ""
+	} else if o.DiarizeModel == "" {
+		o.DiarizeModel = DefaultDiarizeModel
+	}
+	if o.DetectLanguage {
+		o.Language = ""
+	}
+	return o
+}
+
+// Validate rejects combinations that Deepgram accepts but silently ignores.
+func (o Options) Validate() error {
+	if len(o.LanguageHints) > 0 && (o.DetectLanguage || o.Language != "multi") {
+		return fmt.Errorf("language hints only apply to multilingual transcription; use --language multi")
+	}
+	if o.UtteranceSplit < 0 {
+		return fmt.Errorf("utterance split must not be negative, got %g", o.UtteranceSplit)
+	}
+	if o.UtteranceSplit > 0 && !o.Utterances {
+		return fmt.Errorf("utterance split requires utterances to be enabled")
+	}
+	return nil
+}
+
+// setQuery adds the options to a listen request's query parameters.
+func (o Options) setQuery(query url.Values) {
+	o = o.Normalized()
+	query.Set("model", o.Model)
+	query.Set("punctuate", strconv.FormatBool(o.Punctuate))
+	query.Set("paragraphs", strconv.FormatBool(o.Paragraphs))
+	query.Set("smart_format", strconv.FormatBool(o.SmartFormat))
+	query.Set("utterances", strconv.FormatBool(o.Utterances))
+	if o.DetectLanguage {
+		query.Set("detect_language", "true")
+	} else {
+		query.Set("language", o.Language)
+	}
+	// diarize_model enables diarization by itself. Deepgram rejects requests
+	// that also carry the diarize parameter, even as diarize=false.
+	if o.Diarize {
+		query.Set("diarize_model", o.DiarizeModel)
+	}
+	if o.UtteranceSplit > 0 {
+		query.Set("utt_split", strconv.FormatFloat(o.UtteranceSplit, 'f', -1, 64))
+	}
+	for name, enabled := range map[string]bool{
+		"filler_words":     o.FillerWords,
+		"numerals":         o.Numerals,
+		"measurements":     o.Measurements,
+		"profanity_filter": o.ProfanityFilter,
+		"mip_opt_out":      o.MIPOptOut,
+	} {
+		if enabled {
+			query.Set(name, "true")
+		}
+	}
+	for name, values := range map[string][]string{
+		"language_hint": o.LanguageHints,
+		"keyterm":       o.Keyterms,
+		"redact":        o.Redact,
+		"replace":       o.Replace,
+	} {
+		for _, value := range values {
+			query.Add(name, value)
+		}
 	}
 }
 
@@ -61,6 +153,10 @@ func (c Client) TranscribeFile(ctx context.Context, audioPath string, contentTyp
 		return nil, nil, fmt.Errorf("unsupported transcription provider %q", opts.Provider)
 	}
 
+	if err := opts.Validate(); err != nil {
+		return nil, nil, err
+	}
+
 	apiKey := os.Getenv(opts.APIKeyEnvName)
 	if apiKey == "" {
 		return nil, nil, fmt.Errorf("%s is not set", opts.APIKeyEnvName)
@@ -77,16 +173,7 @@ func (c Client) TranscribeFile(ctx context.Context, audioPath string, contentTyp
 		return nil, nil, fmt.Errorf("parsing Deepgram endpoint: %w", err)
 	}
 	query := endpoint.Query()
-	query.Set("model", opts.Model)
-	query.Set("punctuate", boolString(opts.Punctuate))
-	query.Set("paragraphs", boolString(opts.Paragraphs))
-	query.Set("smart_format", boolString(opts.SmartFormat))
-	query.Set("language", opts.Language)
-	query.Set("diarize", boolString(opts.Diarize))
-	query.Set("utterances", boolString(opts.Utterances))
-	if opts.DiarizeModel != "" {
-		query.Set("diarize_model", opts.DiarizeModel)
-	}
+	opts.setQuery(query)
 	endpoint.RawQuery = query.Encode()
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), file)
@@ -125,6 +212,7 @@ func (c Client) TranscribeFile(ctx context.Context, audioPath string, contentTyp
 }
 
 func Normalize(resp Response, opts Options) transcript.Transcript {
+	opts = opts.Normalized()
 	now := time.Now().UTC()
 	channel := Channel{}
 	if len(resp.Results.Channels) > 0 {
@@ -151,24 +239,35 @@ func Normalize(resp Response, opts Options) transcript.Transcript {
 		text = alt.Paragraphs.Transcript
 	}
 
+	// Multilingual requests report languages per alternative, most used first.
+	detectedLanguage := channel.DetectedLanguage
+	if detectedLanguage == "" && len(alt.Languages) > 0 {
+		detectedLanguage = alt.Languages[0]
+	}
+
+	metadata := map[string]any{
+		"request_id": resp.Metadata.RequestID,
+		"sha256":     resp.Metadata.SHA256,
+		"models":     resp.Metadata.Models,
+	}
+	if resp.Metadata.DiarizeInfo != nil {
+		metadata["diarize_info"] = resp.Metadata.DiarizeInfo
+	}
+
 	return transcript.Transcript{
 		SchemaVersion:    transcript.SchemaVersion,
 		Provider:         "deepgram",
 		ProviderModel:    providerModel,
 		ProviderVersion:  providerVersion,
 		Language:         opts.Language,
-		DetectedLanguage: channel.DetectedLanguage,
+		DetectedLanguage: detectedLanguage,
 		Text:             text,
 		DurationSeconds:  resp.Metadata.Duration,
 		Channels:         resp.Metadata.Channels,
 		CreatedAt:        now,
 		Words:            words,
 		Segments:         segments,
-		Metadata: map[string]any{
-			"request_id": resp.Metadata.RequestID,
-			"sha256":     resp.Metadata.SHA256,
-			"models":     resp.Metadata.Models,
-		},
+		Metadata:         metadata,
 	}
 }
 
@@ -286,13 +385,6 @@ func modelInfo(metadata Metadata) (string, string) {
 		}
 	}
 	return "", ""
-}
-
-func boolString(value bool) string {
-	if value {
-		return "true"
-	}
-	return "false"
 }
 
 func trimForError(body []byte) string {

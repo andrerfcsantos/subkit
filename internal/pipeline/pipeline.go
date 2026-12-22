@@ -198,6 +198,9 @@ func (r *Runner) ensureAudio(ctx context.Context, identity audioIdentity) (Artif
 }
 
 func (r *Runner) EnsureTranscript(ctx context.Context, mediaPath string) (Artifact, *transcript.Transcript, error) {
+	if err := r.Opts.Deepgram.Validate(); err != nil {
+		return Artifact{}, nil, err
+	}
 	absMediaPath, err := filepath.Abs(mediaPath)
 	if err != nil {
 		return Artifact{}, nil, err
@@ -213,7 +216,7 @@ func (r *Runner) EnsureTranscript(ctx context.Context, mediaPath string) (Artifa
 		"pipeline":  PipelineVersion,
 		"step":      "transcript",
 		"audio_key": audioIdentity.Key,
-		"options":   r.Opts.Deepgram,
+		"options":   r.Opts.Deepgram.Normalized(),
 	})
 	if err != nil {
 		return Artifact{}, nil, err

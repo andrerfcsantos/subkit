@@ -33,7 +33,7 @@ subkit cache clean
 Run locally with:
 
 ```bash
-go run ./cmd/subkit subtitle ./data/saudemental.mp4 --language pt-PT --model general --format srt --format vtt
+go run ./cmd/subkit subtitle ./data/saudemental.mp4 --language pt-PT --format srt --format vtt
 ```
 
 Batch runs accept explicit files or globs. Inputs are processed concurrently with a default limit of four files at a time:
@@ -53,20 +53,62 @@ Progress defaults to an interactive Bubble Tea view for multi-file terminal runs
 
 For `extract-audio`, `transcribe`, and `cues`, `--out` remains a single-input exact path. Use `--output-dir` or `--output-template` for batch copies.
 
-The default Deepgram model is `nova-2-video`, per the prototype spec. Deepgram rejected `nova-2-video` with `pt-PT` during verification, so the sample Portuguese video currently needs `--model general --language pt-PT`.
+## Models and transcription options
+
+`--model` is passed to Deepgram as is, so any model available for pre-recorded audio works:
+
+| Model | Use |
+| --- | --- |
+| `nova-3` | Default. General purpose, with the widest language coverage, including `pt-PT` and `pt-BR` |
+| `nova-3-medical` | Medical vocabulary, in English or `multi` |
+| `nova-3-pharma` | Pharmaceutical vocabulary, in English |
+| `nova-2` | Previous generation |
+| `nova-2-video`, `nova-2-meeting`, `nova-2-phonecall`, ... | Previous generation, tuned for one kind of audio, English only |
+| `whisper-large` | OpenAI Whisper, hosted by Deepgram. No diarization |
+
+Flux models only support live streaming, so they do not work here. See Deepgram's [models and languages overview](https://developers.deepgram.com/docs/models-languages-overview) for the full list.
+
+Language is chosen in one of three ways:
+
+```bash
+subkit subtitle movie.mp4 --language pt-PT
+subkit subtitle movie.mp4 --detect-language
+subkit subtitle movie.mp4 --language multi --language-hint pt --language-hint en
+```
+
+Use `--language multi` when speakers switch languages. `--language-hint` is optional and only applies to `multi`.
+
+Other options, all off by default:
+
+| Flag | Effect |
+| --- | --- |
+| `--keyterm "Dr. Smith"` | Improves recognition of a name or term (Nova-3 only, billed add-on) |
+| `--utterance-split 1.2` | Sets the pause, in seconds, that starts a new utterance |
+| `--filler-words` | Keeps "uh" and "um" (English) |
+| `--numerals` | Writes numbers as digits |
+| `--measurements` | Abbreviates units (English) |
+| `--profanity-filter` | Replaces or removes profanity |
+| `--redact pii` | Redacts sensitive data (billed add-on) |
+| `--replace find:replacement` | Replaces a term in the transcript |
+| `--mip-opt-out` | Opts out of Deepgram's Model Improvement Program (can affect pricing) |
+
+Repeat `--keyterm`, `--redact` and `--replace` to pass several values.
+
+Speakers are labelled with Deepgram's latest diarization model. Pin a version with `--diarize-model v1` or `v2`, or turn it off with `--diarize=false`.
 
 ## Defaults
 
 Deepgram defaults:
 
 ```text
-model:        nova-2-video
-punctuate:    true
-paragraphs:   true
-smart_format: true
-language:     en-US
-diarize:      true
-utterances:   true
+model:         nova-3
+punctuate:     true
+paragraphs:    true
+smart_format:  true
+language:      en-US
+diarize:       true
+diarize_model: latest
+utterances:    true
 ```
 
 Audio defaults:

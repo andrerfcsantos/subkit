@@ -274,14 +274,28 @@ func addAudioFlags(cmd *cobra.Command, opts *media.AudioOptions) {
 
 func addDeepgramFlags(cmd *cobra.Command, opts *deepgram.Options) {
 	cmd.Flags().StringVar(&opts.Provider, "provider", opts.Provider, "transcription provider")
-	cmd.Flags().StringVar(&opts.Model, "model", opts.Model, "transcription model")
-	cmd.Flags().StringVar(&opts.Language, "language", opts.Language, "BCP-47 language hint")
+	cmd.Flags().StringVar(&opts.Model, "model", opts.Model, "Deepgram batch model, such as nova-3, nova-3-medical, nova-3-pharma, nova-2 or nova-2-video")
+	cmd.Flags().StringVar(&opts.Language, "language", opts.Language, "BCP-47 language of the audio, or multi for multilingual audio")
 	cmd.Flags().BoolVar(&opts.Punctuate, "punctuate", opts.Punctuate, "ask provider for punctuation and capitalization")
 	cmd.Flags().BoolVar(&opts.Paragraphs, "paragraphs", opts.Paragraphs, "ask provider for paragraph segmentation")
 	cmd.Flags().BoolVar(&opts.SmartFormat, "smart-format", opts.SmartFormat, "ask provider for smart formatting")
 	cmd.Flags().BoolVar(&opts.Diarize, "diarize", opts.Diarize, "ask provider for speaker diarization")
-	cmd.Flags().StringVar(&opts.DiarizeModel, "diarize-model", opts.DiarizeModel, "Deepgram diarization model version")
+	cmd.Flags().StringVar(&opts.DiarizeModel, "diarize-model", opts.DiarizeModel, "Deepgram diarization model: latest, v1 or v2")
 	cmd.Flags().BoolVar(&opts.Utterances, "utterances", opts.Utterances, "ask provider for utterance segmentation")
+	cmd.Flags().BoolVar(&opts.DetectLanguage, "detect-language", opts.DetectLanguage, "detect the dominant language instead of using --language")
+	cmd.Flags().StringSliceVar(&opts.LanguageHints, "language-hint", opts.LanguageHints, "expected language with --language multi; repeat or comma-separate")
+	// Terms, redaction and replacements are repeated rather than comma-separated
+	// because Deepgram treats a comma as part of the value.
+	cmd.Flags().StringArrayVar(&opts.Keyterms, "keyterm", opts.Keyterms, "name or term to recognize better, Nova-3 only; repeat for more (billed add-on)")
+	cmd.Flags().Float64Var(&opts.UtteranceSplit, "utterance-split", opts.UtteranceSplit, "pause in seconds that starts a new utterance; 0 uses the Deepgram default of 0.8")
+	cmd.Flags().BoolVar(&opts.FillerWords, "filler-words", opts.FillerWords, "keep filler words such as uh and um")
+	cmd.Flags().BoolVar(&opts.Numerals, "numerals", opts.Numerals, "write numbers as digits")
+	cmd.Flags().BoolVar(&opts.Measurements, "measurements", opts.Measurements, "abbreviate spoken measurements")
+	cmd.Flags().BoolVar(&opts.ProfanityFilter, "profanity-filter", opts.ProfanityFilter, "replace or remove profanity")
+	cmd.Flags().StringArrayVar(&opts.Redact, "redact", opts.Redact, "redact sensitive data, such as pii, pci or numbers; repeat for more (billed add-on)")
+	cmd.Flags().StringArrayVar(&opts.Replace, "replace", opts.Replace, "replace a term in the transcript, as find:replacement; repeat for more")
+	cmd.Flags().BoolVar(&opts.MIPOptOut, "mip-opt-out", opts.MIPOptOut, "opt out of the Deepgram Model Improvement Program (can affect pricing)")
+	cmd.MarkFlagsMutuallyExclusive("language", "detect-language")
 	cmd.Flags().StringVar(&opts.Endpoint, "deepgram-endpoint", opts.Endpoint, "Deepgram listen endpoint")
 }
 
